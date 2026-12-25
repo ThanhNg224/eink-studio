@@ -1,0 +1,48 @@
+/* Timetable and designer screens. */
+.actionbar.tools-actions { grid-column: 1 / -1; }
+.input[aria-invalid="true"], .field input[aria-invalid="true"] { border-color: var(--danger); }
+
+/* Timetable: one day at a time on narrow screens, the whole week from 900px. */
+.tt-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.tt-grid .input { width: 100%; min-width: 0; min-height: 48px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
+.tt-grid .input[aria-invalid="true"] { border-color: var(--danger); }
+.tt-session { grid-column: 1 / -1; margin-top: 8px; }
+.tt-head { display: none; }
+
+@media (max-width: 899px) {
+  .tt-grid .tt-cell:not([data-on]) { display: none; }
+}
+@media (min-width: 900px) {
+  .tt-tabs { display: none; }
+  .tt-grid { grid-template-columns: auto repeat(var(--days), minmax(0, 1fr)); gap: 6px; }
+  .tt-grid .input { padding: 4px 6px; text-align: center; font-size: .875rem; }
+  .tt-head { display: block; text-align: center; }
+  .tt-preview { width: 100%; max-width: 560px; justify-self: center; }
+  .actionbar.tools-actions { position: sticky; bottom: 24px; }
+}
+@media (min-width: 1200px) {
+  main.tt { grid-template-columns: minmax(0, 1fr) 400px; align-items: start; }
+}
+
+/* Designer */
+.ds-stage { position: relative; touch-action: none; cursor: move; border-radius: 10px; user-select: none; -webkit-user-select: none; }
+.ds-stage .screen { border-radius: 0; }
+.ds-outline { position: absolute; pointer-events: none; outline: 2px dashed #2F5BD7; outline-offset: 2px; background: rgb(47 91 215 / .14); min-width: 2px; min-height: 2px; }
+.ds-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ds-chips:empty { display: none; }
+.ds-templates { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ds-template { display: grid; gap: 8px; padding: 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-size: .875rem; text-align: center; }
+.ds-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 8px; }
+.ds-icon { display: grid; place-items: center; min-height: 48px; border-radius: 12px; border: 2px solid var(--line); background: #fff; cursor: pointer; }
+.ds-icon[aria-pressed="true"] { border-color: var(--primary); }
+.ds-template canvas { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
+.ds-chip { min-height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-size: .875rem; }
+.ds-chip[aria-pressed="true"] { background: var(--primary-soft); color: var(--on-primary-soft); border-color: transparent; }
+.ds-chip:disabled { opacity: .45; cursor: not-allowed; }
+.ds-group summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; font-weight: 500; }
+.ds-group[open] { padding-bottom: 4px; }
+.ds-over { color: var(--danger); }
+@media (min-width: 900px) {
+  /* The sticky preview column scrolls on its own when the properties make it taller than the window. */
+  main.split > .lead.ds-lead { max-height: calc(100vh - var(--bar-h) - 112px); overflow-y: auto; grid-auto-rows: max-content; }
+}

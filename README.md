@@ -1,0 +1,24 @@
+# E-ink Studio
+
+Web app for a 4.2" 400×300 black/white/red e-ink panel (BLE name `DIY-4_2-…`, firmware v3.3). Vietnamese UI.
+
+**Open:** https://thanhng224.github.io/eink-studio/
+
+1. Turn on Bluetooth, open the page in Chrome (macOS or Android), press «Kết nối màn» and pick the panel.
+2. Tap a template or a built-in layout to send it. The panel takes about 30 seconds to redraw.
+
+GitHub Pages serves the `main` branch as is, so a push deploys.
+
+Static files, no build step, no dependencies. Needs Web Bluetooth: Chrome on macOS or Android (not Safari).
+
+```bash
+npm start      # http://127.0.0.1:8173
+npm test
+```
+
+- `?mock` runs against a fake panel; add `&locked` for an unactivated one.
+- Protocol notes: `docs/protocol.md`, reverse-engineered from the vendor's web tool. Not an official spec.
+- Weather comes from [Open-Meteo](https://open-meteo.com); it is the only outside service called.
+- Everything else (notes, to-dos, timetable, designs) stays in the browser; export/import under «Thiết bị».
+
+Layout: `js/protocol.js` (bytes), `js/device.js` (session), `js/ble.js` (transport), `js/widgets.js` (designer widgets and templates), `js/screens/` (one file per screen).

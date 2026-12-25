@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as W from '../js/widgets.js';
+import { encodeLayout } from '../js/protocol.js';
+
+const env = { texts: ['Xin chào'], icon: null };
+
+test('box follows the alignment anchor and the size formulas', () => {
+  assert.deepEqual(W.box({ type: 8, size: 32, flags: 4, param: 0, x: 200, y: 10 }, env), { x: 136, y: 10, w: 128, h: 32 });
+  assert.deepEqual(W.box({ type: 1, size: 32, flags: 0, param: 0, x: 0, y: 0 }, env), { x: 0, y: 0, w: 238, h: 104 });
+});
+
+test('place keeps the box on the panel', () => {
+  const widget = W.place({ ...W.create(16), flags: 8 }, 900, -5, env);
+  assert.deepEqual(W.box(widget, env), { x: 290, y: 0, w: 110, h: 16 });
+});
+
+test('fits rejects widgets larger than the panel', () => {
+  assert.equal(W.fits({ ...W.create(18), size: 75 }, env), true);
+  assert.equal(W.fits({ ...W.create(18), size: 100 }, env), false);
+  assert.equal(W.fits({ ...W.create(34), size: 48 }, env), false);
+});
+
+test('templates use no month grid and no lunar calendar', () => {
+  const banned = [6, 7, 24, 25, 26, 27, 29, 30, 33, 34];
+  for (const t of W.TEMPLATES) assert.ok(!t.widgets.some(w => banned.includes(w.type)), t.name);
+});
+
+test('every template fits the panel and encodes', () => {
+  for (const t of W.TEMPLATES) {
+    for (const widget of t.widgets) {
+      const b = W.box(widget, { texts: t.texts, icon: null });
+      assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= 400 && b.y + b.h <= 300, `${t.name}: ${W.widgetName(widget.type)}`);
+    }
+    encodeLayout(t);
+  }
+});

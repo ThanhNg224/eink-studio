@@ -1,0 +1,10 @@
+.image-canvas { touch-action: none; cursor: grab; user-select: none; }
+.image-canvas:active { cursor: grabbing; }
+.image-empty { width: 100%; aspect-ratio: 4 / 3; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px; border: 2px dashed var(--line); border-radius: 12px; background: var(--surface-2); cursor: pointer; text-align: center; }
+@media (pointer: coarse) { .image-drop-hint { display: none; } }
+
+/* Phone: the send button follows all controls and stays stuck above the navigation. */
+@media (max-width: 899px) {
+  main.image-screen > .lead { display: contents; }
+  main.image-screen > .lead > .actionbar { order: 1; }
+}
