@@ -11,7 +11,7 @@ const KNOWN_MODES = new Set(P.LAYOUTS.map(l => l.mode));
 
 const BLANK = {
   status: 'disconnected', name: '', fw: '', mac: '', activated: null, battery: null, temp: null,
-  mode: null, curSlot: 0, slotMask: 0, auto: false, interval: 1, configKnown: false, redrawing: false,
+  mode: null, curSlot: 0, slotMask: 0, auto: false, interval: 1, configKnown: false, redrawing: false, redrawLeft: 0, reconnecting: false,
   hourlyFull: 0, darkBoost: 0, battStyle: 0, timeFmt: 0, mtu: 20, asset: '',
 };
 
@@ -27,13 +27,30 @@ export class Device extends EventTarget {
   #redrawUntil = 0;
   #redrawName = '';
   #redrawTimer = null;
+  #redrawTick = null;
+  #userDisconnected = false;
+  #reconnectTimer = null;
+  #lostDeviceId = null;
 
-  constructor(transport, { delay = sleep, redrawMs = REDRAW_MS } = {}) {
+  constructor(transport, {
+    delay = sleep,
+    redrawMs = REDRAW_MS,
+    autoReconnect = false,
+    reconnectDelays = [1500, 4000],
+    getPreferredId = () => null,
+    setPreferredId = () => {},
+  } = {}) {
     super();
     this.transport = transport;
     this.sleep = delay;
     this.redrawMs = redrawMs;
+    this.autoReconnect = autoReconnect;
+    this.reconnectDelays = reconnectDelays;
+    this.getPreferredId = getPreferredId;
+    this.setPreferredId = setPreferredId;
   }
+
+  get hasRememberedDevice() { return !!this.transport.hasDevice; }
 
   #changed(patch) {
     Object.assign(this.state, patch);
@@ -113,8 +130,22 @@ export class Device extends EventTarget {
     this.#redrawUntil = Date.now() + this.redrawMs;
     this.#redrawName = this.state.name || this.#redrawName;
     clearTimeout(this.#redrawTimer);
-    this.#redrawTimer = setTimeout(() => this.#changed({ redrawing: false }), this.redrawMs);
-    this.#changed({ redrawing: true });
+    clearInterval(this.#redrawTick);
+    this.#redrawTick = null;
+    const redrawLeft = Math.ceil(this.redrawMs / 1000);
+    this.#redrawTimer = setTimeout(() => {
+      clearInterval(this.#redrawTick);
+      this.#redrawTick = null;
+      this.#changed({ redrawing: false, redrawLeft: 0 });
+    }, this.redrawMs);
+    if (this.redrawMs >= 1000) {
+      this.#redrawTick = setInterval(() => {
+        const left = Math.max(0, Math.ceil((this.#redrawUntil - Date.now()) / 1000));
+        if (left !== this.state.redrawLeft) this.#changed({ redrawLeft: left });
+      }, 1000);
+      this.#redrawTick.unref?.();
+    }
+    this.#changed({ redrawing: true, redrawLeft });
   }
 
   /** Run one user operation alone, on the session it was requested in. */
@@ -162,23 +193,77 @@ export class Device extends EventTarget {
 
   // ---- Connection ----
 
-  async connect() {
-    if (this.#connecting || this.state.status !== 'disconnected') return;
+  #clearReconnect() {
+    clearTimeout(this.#reconnectTimer);
+    this.#reconnectTimer = null;
+  }
+
+  #scheduleReconnect(attempt) {
+    this.#clearReconnect();
+    if (attempt >= this.reconnectDelays.length) {
+      this.#lostDeviceId = null;
+      this.#changed({ reconnecting: false });
+      this.dispatchEvent(new Event('lost'));
+      return;
+    }
+    this.#changed({ reconnecting: true });
+    this.#reconnectTimer = setTimeout(async () => {
+      this.#reconnectTimer = null;
+      if (this.#userDisconnected || this.state.status !== 'disconnected') return;
+      const ok = await this.connect({ silent: true, _reconnecting: true, _exactId: this.#lostDeviceId });
+      if (ok) {
+        this.#lostDeviceId = null;
+        this.dispatchEvent(new Event('reconnected'));
+      } else if (!this.#userDisconnected && this.state.status === 'disconnected') {
+        this.#scheduleReconnect(attempt + 1);
+      }
+    }, this.reconnectDelays[attempt]);
+    this.#reconnectTimer.unref?.();
+  }
+
+  async connect({ pick = false, silent = false, _reconnecting = false, _exactId = null } = {}) {
+    if (!_reconnecting) this.#clearReconnect();
+    if (this.#connecting) return false;
+    if (!pick && this.state.status !== 'disconnected') return false;
     this.#connecting = true;
+    const prevConnected = pick && this.state.status === 'connected';
+    if (!silent) this.#userDisconnected = false;
     try {
-      await this.transport.request();
+      if (pick) {
+        // Request the replacement BEFORE disconnecting so cancelling preserves the working link.
+        const oldDevice = this.transport.device;
+        await this.transport.request();
+        if (prevConnected && oldDevice && this.transport.device === oldDevice) {
+          return true;
+        }
+        if (prevConnected) this.transport.disconnect({ silent: true });
+      } else if (silent) {
+        const targetId = _exactId || this.getPreferredId();
+        const ok = await this.transport.restore?.(targetId, { exact: !!_exactId });
+        if (!ok || (_exactId && this.transport.id && this.transport.id !== _exactId)) {
+          if (!_reconnecting && this.state.reconnecting) this.#changed({ reconnecting: false });
+          return false;
+        }
+      } else if (!this.transport.hasDevice) {
+        await this.transport.request();
+      }
       this.#endSession();
       await this.#queue; // whatever was running must be gone before the new session starts
       const session = this.#current = this.#session;
       const name = this.transport.name;
-      if (name !== this.#redrawName) this.#redrawUntil = 0;
+      if (name !== this.#redrawName) {
+        this.#redrawUntil = 0;
+        clearInterval(this.#redrawTick);
+        this.#redrawTick = null;
+      }
       const wait = this.#redrawUntil - Date.now();
-      this.#changed({ ...BLANK, status: 'connecting', name, redrawing: wait > 0 });
+      this.#changed({ ...BLANK, status: 'connecting', name, reconnecting: _reconnecting, redrawing: wait > 0, redrawLeft: wait > 0 ? Math.ceil(wait / 1000) : 0 });
       try {
         if (wait > 0) {
           await this.sleep(wait);
           this.#checkSession();
         }
+        const maxAttempts = silent ? 1 : 3;
         for (let attempt = 1; ; attempt++) {
           try {
             await this.transport.connect(
@@ -188,7 +273,7 @@ export class Device extends EventTarget {
             break;
           } catch (e) {
             this.#checkSession();
-            if (attempt === 3) throw e;
+            if (attempt >= maxAttempts) throw e;
             this.transport.disconnect({ silent: true });
             await this.sleep(500 * (attempt + 1));
             this.#checkSession();
@@ -207,13 +292,16 @@ export class Device extends EventTarget {
         }
         const { fw, configKnown, activated } = this.state;
         if (!fw && !configKnown && activated === null) throw new Error('Màn không trả lời. Tắt mở màn rồi kết nối lại.');
-        this.#changed({ status: 'connected' });
+        if (this.transport.id) this.setPreferredId(this.transport.id);
+        this.#changed({ status: 'connected', reconnecting: false });
+        return true;
       } catch (e) {
         if (session === this.#session) {
           this.#endSession();
           this.transport.disconnect();
-          this.#changed({ ...BLANK });
+          this.#changed({ ...BLANK, reconnecting: _reconnecting && !this.#userDisconnected });
         }
+        if (silent) return false;
         throw e;
       }
     } finally {
@@ -221,17 +309,41 @@ export class Device extends EventTarget {
     }
   }
 
+  async autoConnect() {
+    if (this.#userDisconnected || this.#connecting || this.#reconnectTimer || this.state.reconnecting || this.state.status !== 'disconnected') return false;
+    return this.connect({ silent: true });
+  }
+
   #lost() {
     const wasConnected = this.state.status === 'connected';
+    const lostId = this.transport.id || null;
     this.#endSession();
     this.#changed({ ...BLANK });
-    if (wasConnected) this.dispatchEvent(new Event('lost'));
+    if (wasConnected && this.autoReconnect && !this.#userDisconnected && this.transport.hasDevice) {
+      this.#lostDeviceId = lostId;
+      this.#scheduleReconnect(0);
+    } else if (wasConnected) {
+      this.dispatchEvent(new Event('lost'));
+    }
   }
 
   disconnect() {
+    this.#userDisconnected = true;
+    this.#lostDeviceId = null;
+    this.#clearReconnect();
     this.#endSession();
     this.#changed({ ...BLANK });
     this.transport.disconnect();
+  }
+
+  async forget() {
+    this.#userDisconnected = true;
+    this.#lostDeviceId = null;
+    this.#clearReconnect();
+    this.#endSession();
+    await this.transport.forget?.();
+    this.setPreferredId('');
+    this.#changed({ ...BLANK });
   }
 
   // ---- Simple commands ----

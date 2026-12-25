@@ -15,9 +15,25 @@ import todo from './screens/todo.js';
 import timetable from './screens/timetable.js';
 import designer from './screens/designer.js';
 
+const LAST_DEVICE_KEY = 'eink_last_device_id';
+const getPreferredId = () => {
+  try { return localStorage.getItem(LAST_DEVICE_KEY) || null; } catch { return null; }
+};
+const setPreferredId = id => {
+  try {
+    if (id) localStorage.setItem(LAST_DEVICE_KEY, id);
+    else localStorage.removeItem(LAST_DEVICE_KEY);
+  } catch {}
+};
+
 const params = new URLSearchParams(location.search);
 const mock = params.has('mock');
-const device = new Device(mock ? new MockTransport(params) : new BleTransport(), mock ? { redrawMs: 2000 } : {});
+const device = new Device(mock ? new MockTransport(params) : new BleTransport(), {
+  redrawMs: mock ? 2000 : 30000,
+  autoReconnect: !mock,
+  getPreferredId,
+  setPreferredId,
+});
 store.onError = () => toast('Không lưu được: bộ nhớ trình duyệt đã đầy.', { error: true });
 
 const routes = { home, content, settings, note, image, weather, todo, timetable, designer };
@@ -29,19 +45,21 @@ const chip = document.getElementById('conn');
 const back = document.getElementById('back');
 let cleanup = null;
 
-async function connect() {
+async function connect(options = {}) {
   if (!mock && !BleTransport.supported()) {
     toast('Trình duyệt này không có Web Bluetooth. Dùng Chrome trên Mac hoặc Android.', { error: true });
-    return;
+    return false;
   }
   try {
-    await device.connect();
+    return await device.connect(options);
   } catch (e) {
     if (!e.cancelled) toast(e.message || 'Kết nối thất bại.', { error: true });
+    return false;
   }
 }
 
-const ctx = { device, store, toast, confirm: confirmDialog, busy, connect, navigate: id => { location.hash = id; } };
+const chooseDevice = () => connect({ pick: true });
+const ctx = { device, store, toast, confirm: confirmDialog, busy, connect, chooseDevice, navigate: id => { location.hash = id; } };
 
 function render() {
   const id = Object.hasOwn(routes, location.hash.slice(1)) ? location.hash.slice(1) : 'home';
@@ -50,6 +68,7 @@ function render() {
   view.className = '';
   view.replaceChildren();
   document.getElementById('title').textContent = id === 'home' ? 'E-ink Studio' : screen.title;
+  document.title = id === 'home' ? 'E-ink Studio' : `${screen.title} · E-ink Studio`;
   back.hidden = !parents[id];
   back.onclick = () => ctx.navigate(parents[id]);
   for (const a of document.querySelectorAll('#nav a')) {
@@ -62,20 +81,39 @@ function render() {
 }
 
 function renderChip() {
-  const { status } = device.state;
-  chip.dataset.state = device.state.redrawing ? 'busy' : status === 'connected' ? 'on' : status === 'connecting' ? 'busy' : 'off';
-  chip.textContent = device.state.redrawing ? 'Đang vẽ lại…' : status === 'connected' ? device.state.name.replace('DIY-4_2-', 'Màn ') : status === 'connecting' ? 'Đang kết nối…' : 'Kết nối';
+  const { status, redrawing, redrawLeft, reconnecting } = device.state;
+  chip.dataset.state = redrawing || reconnecting || status === 'connecting' ? 'busy' : status === 'connected' ? 'on' : 'off';
+  chip.textContent = redrawing
+    ? (redrawLeft > 0 ? `Đang vẽ lại (${redrawLeft}s)` : 'Đang vẽ lại…')
+    : reconnecting
+      ? 'Đang nối lại…'
+      : status === 'connected'
+        ? device.state.name.replace('DIY-4_2-', 'Màn ')
+        : status === 'connecting'
+          ? 'Đang kết nối…'
+          : 'Kết nối';
 }
 
 document.getElementById('nav').append(...tabs.map(([id, label, ic]) =>
   h('a', { href: `#${id}`, 'data-id': id }, h('span', { class: 'pill' }, icon(ic)), label)));
 back.append(icon('back'));
 chip.addEventListener('click', async () => {
-  if (device.state.status === 'disconnected') return connect();
-  if (await confirmDialog({ title: 'Ngắt kết nối?', body: 'Màn giữ nguyên nội dung đang hiện.', ok: 'Ngắt' })) device.disconnect();
+  const { status, reconnecting } = device.state;
+  if (status === 'disconnected' && !reconnecting) return connect();
+  const prompt = reconnecting
+    ? { title: 'Hủy kết nối lại?', body: 'Dừng tự động kết nối lại với màn.', ok: 'Hủy' }
+    : status === 'connecting'
+      ? { title: 'Hủy kết nối?', body: 'Dừng kết nối đang thử.', ok: 'Hủy kết nối' }
+      : { title: 'Ngắt kết nối?', body: 'Màn giữ nguyên nội dung đang hiện.', ok: 'Ngắt' };
+  if (await confirmDialog(prompt)) device.disconnect();
 });
 device.addEventListener('change', renderChip);
+device.addEventListener('reconnected', () => toast('Đã kết nối lại với màn.'));
 device.addEventListener('lost', () => toast('Mất kết nối với màn.', { error: true }));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !mock && BleTransport.supported()) device.autoConnect();
+});
 addEventListener('hashchange', render);
 renderChip();
 render();
+if (!mock && BleTransport.supported()) device.autoConnect();

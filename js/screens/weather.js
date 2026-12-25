@@ -129,7 +129,7 @@ export default {
     const { canvas, ctx: draw } = createCanvas();
     canvas.className = 'screen';
     canvas.setAttribute('role', 'img');
-    const picker = slotPicker({ device, store, value: store.get('weather.slot', 4), onChange: i => store.set('weather.slot', i) });
+    const picker = slotPicker({ device, store, value: store.get('weather.slot', 3), onChange: i => store.set('weather.slot', i) });
     const send = h('button', { class: 'btn primary block' });
     const status = h('p', { class: 'muted', role: 'status' });
     const reload = h('button', { class: 'btn', type: 'button', onclick: () => load() }, 'Làm mới dự báo');
@@ -151,15 +151,25 @@ export default {
         : 'Chưa có dự báo');
     }
 
+    function formatPlace(p) {
+      if (!p) return 'Chưa chọn địa điểm.';
+      const parts = [p.name, ...(p.region ? p.region.split(', ') : [])]
+        .map(s => s.trim())
+        .filter((s, i, arr) => s && arr.findIndex(x => x.toLowerCase() === s.toLowerCase()) === i);
+      return `Đang xem: ${parts.join(', ')}`;
+    }
+
     function refresh() {
-      const connected = device.state.status === 'connected';
+      const s = device.state;
+      const connected = s.status === 'connected';
+      const waiting = connected && s.redrawing;
       // With nothing to send, the button leads to what is missing.
-      send.textContent = !place ? 'Chọn địa điểm' : !data && !loading ? 'Tải lại dự báo' : connected ? 'Gửi lên màn' : 'Kết nối để gửi';
-      send.disabled = loading;
+      send.textContent = !place ? 'Chọn địa điểm' : !data && !loading ? 'Tải lại dự báo' : waiting ? `Chờ vẽ lại (${s.redrawLeft}s)…` : connected ? 'Gửi lên màn' : 'Kết nối để gửi';
+      send.disabled = loading || (!!place && !!data && waiting);
       reload.hidden = !place;
       reload.disabled = loading;
       status.textContent = loading ? 'Đang tải dự báo…' : error;
-      chosen.textContent = place ? `Đang xem: ${[place.name, place.region].filter(Boolean).join(', ')}` : 'Chưa chọn địa điểm.';
+      chosen.textContent = formatPlace(place);
     }
 
     async function load() {
@@ -243,7 +253,7 @@ export default {
           h('button', { class: 'btn', type: 'button', onclick: locate }, 'Dùng vị trí hiện tại'),
           reload),
         h('p', { class: 'muted' }, 'Màn không tự cập nhật: muốn dự báo mới, mở trang này và gửi lại. Dữ liệu từ ',
-          h('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noopener' }, 'Open-Meteo'), '.')));
+          h('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noopener', style: 'white-space:nowrap' }, 'Open-Meteo'), '.')));
 
     const onChange = () => { picker.refresh(); refresh(); };
     device.addEventListener('change', onChange);

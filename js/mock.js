@@ -5,13 +5,19 @@ const text = s => new TextEncoder().encode(s);
 export class MockTransport {
   writes = [];
   name = 'DIY-4_2-MOCK';
+  id = 'mock-device-1';
+  hasDevice = false;
+  canForget = false;
 
   constructor(params = new URLSearchParams()) {
     this.locked = params.has('locked');
+    if (params.has('remembered')) this.hasDevice = true;
     globalThis.__mock = this;
   }
 
-  async request() {}
+  async request() { this.hasDevice = true; }
+  async restore() { return this.hasDevice; }
+  async forget() { this.disconnect(); this.hasDevice = false; }
   async connect(onNotify, onDisconnect) {
     this.onNotify = onNotify;
     this.onDisconnect = onDisconnect;

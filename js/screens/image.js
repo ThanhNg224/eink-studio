@@ -283,10 +283,11 @@ export default {
     const hint = h('p', { class: 'muted' }, 'Kéo để chỉnh vị trí, chụm hoặc cuộn để phóng to.');
     const preview = h('div', { class: 'card' }, empty, canvas, hint, fileInput);
 
+    const sendBar = h('div', { class: 'actionbar' }, send);
     main.append(
       h('div', { class: 'columns lead' },
         preview,
-        h('div', { class: 'actionbar' }, send)),
+        sendBar),
       h('div', { class: 'columns' },
         cropCard, lookCard, captionCard, slotCard,
         h('p', { class: 'muted' }, 'Gửi ảnh sẽ thay đồng hồ đang hiện trên màn.')));
@@ -299,20 +300,22 @@ export default {
       for (const el of [canvas, hint, cropCard, lookCard, captionCard]) el.hidden = !bitmap;
 
       picker.refresh();
+      const waiting = connected && s.redrawing;
       const filled = Array.from({ length: PICTURE_SLOTS }, (_, i) => !!(s.slotMask & (1 << i))).filter(Boolean).length;
       const current = connected && !!(s.slotMask & (1 << picker.value));
-      show.disabled = remove.disabled = !current;
+      show.disabled = remove.disabled = !current || waiting;
       auto.checked = connected && s.auto;
       // Turning rotation off stays possible after pictures are deleted.
-      auto.disabled = !connected || (!s.auto && filled < 2);
-      interval.disabled = !connected || filled < 2;
+      auto.disabled = !connected || waiting || (!s.auto && filled < 2);
+      interval.disabled = !connected || waiting || filled < 2;
       const wanted = chosenInterval ?? s.interval;
       interval.value = String(INTERVALS.some(([v]) => v === wanted) ? wanted : 1);
       cycleHint.textContent = !connected ? 'Kết nối màn để quản lý ảnh đã lưu.' : filled < 2 ? 'Cần ít nhất 2 ảnh để tự đổi.' : '';
       cycleHint.hidden = !cycleHint.textContent;
 
-      send.textContent = !bitmap ? 'Chọn ảnh' : s.status === 'connecting' ? 'Đang kết nối…' : connected ? 'Gửi lên màn' : 'Kết nối để gửi';
-      send.disabled = sending || (!!bitmap && s.status === 'connecting');
+      sendBar.hidden = !bitmap;
+      send.textContent = !bitmap ? 'Chọn ảnh' : s.status === 'connecting' ? 'Đang kết nối…' : waiting ? `Chờ vẽ lại (${s.redrawLeft}s)…` : connected ? 'Gửi lên màn' : 'Kết nối để gửi';
+      send.disabled = sending || waiting || (!!bitmap && s.status === 'connecting');
     }
 
     device.addEventListener('change', refresh);

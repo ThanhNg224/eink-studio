@@ -112,7 +112,7 @@ export default {
         h('span', { class: 'tt-head' }),
         ...names.map((name, d) => h('strong', { class: 'tt-head', 'data-day': String(d) }, name)),
         ...SESSIONS.flatMap((session, s) => [
-          h('h3', { class: 'tt-session' }, session),
+          h('h2', { class: 'tt-session' }, session),
           ...[0, 1, 2, 3, 4].flatMap(p => [h('span', { class: 'muted num' }, `Tiết ${p + 1}`), ...names.map((_, d) => cell(s, p, d))]),
         ]));
       hint.textContent = `Mỗi ô tối đa ${timetableMaxChars(table.sixDays)} ký tự.`;
@@ -129,7 +129,12 @@ export default {
       } }, name));
 
     const refreshSend = () => {
-      send.textContent = device.state.status === 'connected' ? 'Gửi thời khóa biểu' : 'Kết nối để gửi';
+      const s = device.state;
+      const connected = s.status === 'connected';
+      send.disabled = (connected && s.redrawing) || s.status === 'connecting';
+      send.textContent = connected && s.redrawing
+        ? `Chờ vẽ lại (${s.redrawLeft}s)…`
+        : connected ? 'Gửi thời khóa biểu' : s.status === 'connecting' ? 'Đang kết nối…' : 'Kết nối để gửi';
     };
     /** Shows the cell to fix: the first over-long one, else where to start typing. */
     function showCell() {
@@ -142,28 +147,34 @@ export default {
         toast(e.message, { error: true });
         return showCell();
       }
-      if (device.state.status !== 'connected') return connect();
+      if (device.state.status !== 'connected') {
+        if (!(await connect())) return;
+      }
       const progress = busy('Đang gửi thời khóa biểu');
       try {
         await device.sendTimetable(table, { onProgress: (done, total) => progress.progress(done, total) });
-        toast('Đã gửi thời khóa biểu. Màn đang vẽ lại.');
+        toast('Đã gửi thời khóa biểu. Màn đang vẽ lại, chờ khoảng 30 giây.');
       } catch (e) {
         toast(e.message, { error: true });
       } finally {
         progress.close();
+        refreshSend();
       }
     });
+
+    const previewCard = h('div', { class: 'card tt-preview' },
+      canvas,
+      h('p', { class: 'muted' }, 'Hình minh họa; màn tự vẽ nội dung thật. Khung đỏ là hôm nay.'),
+      h('label', { class: 'switch' }, 'Hiện thanh tiêu đề',
+        h('input', { type: 'checkbox', checked: table.title, onchange: e => { table.title = e.target.checked; save(); paint(); } })));
 
     main.append(
       h('div', { class: 'card tt-editor' },
         h('div', { class: 'segmented', role: 'group', 'aria-label': 'Số ngày học' }, dayCount),
         tabs, grid, hint),
-      h('div', { class: 'card tt-preview' },
-        canvas,
-        h('p', { class: 'muted' }, 'Hình minh họa; màn tự vẽ nội dung thật. Khung đỏ là hôm nay.'),
-        h('label', { class: 'switch' }, 'Hiện thanh tiêu đề',
-          h('input', { type: 'checkbox', checked: table.title, onchange: e => { table.title = e.target.checked; save(); paint(); } }))),
-      h('div', { class: 'actionbar tools-actions' }, send));
+      h('div', { class: 'columns lead tt-lead' },
+        previewCard,
+        h('div', { class: 'actionbar' }, send)));
 
     device.addEventListener('change', refreshSend);
     render();

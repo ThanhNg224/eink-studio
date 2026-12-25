@@ -27,7 +27,10 @@ export function slotPicker({ device, store, value = 0, onChange = () => {} }) {
  * Connects first if needed; asks before overwriting a filled slot. Returns true when sent.
  */
 export async function sendPicture({ device, store, connect }, canvas, slot) {
-  if (device.state.status !== 'connected') { await connect(); return false; }
+  if (device.state.status !== 'connected') {
+    const ok = await connect();
+    if (!ok) return false;
+  }
   if (device.state.redrawing) { toast('Màn đang vẽ lại, chờ một chút rồi gửi.'); return false; }
   const { configKnown, slotMask } = device.state;
   if (!configKnown || slotMask & (1 << slot)) {
@@ -72,11 +75,12 @@ export function designSlots({ device, store, value = 0, word = '', onPick = () =
     el.replaceChildren(...[0, 1].map(i => {
       const design = store.get(`design.${i}`);
       const showing = status === 'connected' && mode === 22 + i;
+      const blankText = status === 'connected' ? 'Chưa lưu trên máy này' : 'Chưa có bản xem trước';
       const note = [i === el.value && word, showing && 'Đang hiện trên màn'].filter(Boolean).join(' · ');
       return h('button', { type: 'button', class: 'design-slot', 'aria-pressed': String(i === el.value), onclick: () => { el.value = i; el.refresh(); onPick(i); } },
-        hasDesign(design) ? W.designCanvas(design) : h('span', { class: 'design-blank' }, 'Trống'),
+        hasDesign(design) ? W.designCanvas(design) : h('span', { class: 'design-blank' }, blankText),
         h('strong', {}, `Thiết kế ${i + 1}`),
-        h('span', { class: 'design-note' }, note || (hasDesign(design) ? 'Đã có thiết kế' : 'Chưa có gì')));
+        h('span', { class: 'design-note' }, note || (hasDesign(design) ? 'Đã có thiết kế' : 'Chạm để hiện hoặc sửa')));
     }));
     if (focused >= 0) el.children[focused].focus({ preventScroll: true });
   };

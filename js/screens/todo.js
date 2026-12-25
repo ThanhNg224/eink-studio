@@ -77,8 +77,12 @@ export default {
     }
 
     function refresh() {
-      send.textContent = device.state.status === 'connected' ? 'Gửi lên màn' : 'Kết nối để gửi';
-      send.disabled = false;
+      const s = device.state;
+      const connected = s.status === 'connected';
+      send.textContent = connected && s.redrawing
+        ? `Chờ vẽ lại (${s.redrawLeft}s)…`
+        : connected ? 'Gửi lên màn' : 'Kết nối để gửi';
+      send.disabled = connected && s.redrawing;
     }
 
     function update(focus) {
@@ -87,7 +91,8 @@ export default {
       list.replaceChildren(...todos.map(row));
       empty.hidden = !!todos.length;
       clear.hidden = !todos.some(t => t.done);
-      if (focus) list.querySelector(`[data-key="${focus}"]`)?.focus();
+      if (focus === '__input__') input.focus();
+      else if (focus) list.querySelector(`[data-key="${focus}"]`)?.focus();
     }
 
     function move(i, step) {
@@ -104,7 +109,11 @@ export default {
           button('flag', 'Quan trọng', '!', () => { todo.important = !todo.important; update(`${todo.id}:flag`); }, { 'aria-pressed': String(!!todo.important) }),
           button('up', 'Chuyển lên', icon('chevron', 20), () => { move(i, -1); update(`${todo.id}:up`); }, { disabled: i === 0 }),
           button('down', 'Chuyển xuống', icon('chevron', 20), () => { move(i, 1); update(`${todo.id}:down`); }, { disabled: i === todos.length - 1 }),
-          button('remove', 'Xóa', '✕', () => { todos.splice(i, 1); update(); })));
+          button('remove', 'Xóa', '✕', () => {
+            todos.splice(i, 1);
+            const nextTodo = todos[i] || todos[i - 1];
+            update(nextTodo ? `${nextTodo.id}:remove` : '__input__');
+          })));
     }
 
     function add(event) {

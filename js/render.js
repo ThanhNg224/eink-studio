@@ -3,7 +3,7 @@ import { WIDTH, HEIGHT } from './protocol.js';
 
 export { WIDTH, HEIGHT };
 export const INK = '#000000', RED = '#ff0000', PAPER = '#ffffff';
-export const FONT = 'Roboto, system-ui, -apple-system, sans-serif';
+export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
 const BLACK_RGB = [0, 0, 0], WHITE_RGB = [255, 255, 255], RED_RGB = [255, 0, 0];
 

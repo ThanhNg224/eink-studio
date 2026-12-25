@@ -40,7 +40,12 @@ export function icon(name, size = 24) {
 export function toast(message, { error = false } = {}) {
   const el = h('div', { class: error ? 'toast error' : 'toast' }, message);
   document.getElementById('toasts').append(el);
-  setTimeout(() => el.remove(), error ? 6000 : 3500);
+  const region = document.getElementById(error ? 'sr-alert' : 'sr-status');
+  if (region) {
+    region.textContent = '';
+    setTimeout(() => { region.textContent = message; }, 20);
+  }
+  setTimeout(() => el.remove(), error ? 7000 : 3500);
 }
 
 /** Bring the user to what needs fixing: scroll there, focus it and outline it for a moment. */
@@ -72,12 +77,13 @@ export function confirmDialog({ title, body, content = [], ok = 'Tiếp tục', 
 
 /** Blocking progress dialog; keeps the screen awake while open. */
 export function busy(title) {
-  const heading = h('h2', {}, title);
-  const detail = h('p', { class: 'muted' }, '');
+  const heading = h('h2', { tabindex: '-1' }, title);
+  const detail = h('p', { class: 'muted', 'aria-live': 'polite' }, '');
   const bar = h('progress', { max: 1 });
   const d = h('dialog', { oncancel: e => e.preventDefault() }, h('div', { class: 'stack' }, heading, bar, detail));
   document.body.append(d);
   d.showModal();
+  heading.focus({ preventScroll: true });
   let lock = null, closed = false;
   navigator.wakeLock?.request('screen').then(l => { if (closed) l.release(); else lock = l; }).catch(() => {});
   return {

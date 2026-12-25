@@ -1,11 +1,27 @@
 import { h, icon, toast, confirmDialog, reveal } from '../ui.js';
-import { LAYOUTS, TEXT_MAX_BYTES } from '../protocol.js';
+import { LAYOUTS, TEXT_MAX_BYTES, batteryPercent } from '../protocol.js';
 import { previewSvg, CONTENTS } from '../previews.js';
 import { createCanvas, fileImage, photoBackground } from '../render.js';
 import { designSlots, hasDesign, sendLayout } from '../send.js';
 import * as W from '../widgets.js';
 
 const QUICK = [['note', 'Ghi chú', 'note'], ['timetable', 'Thời khóa biểu', 'table'], ['designer', 'Tự thiết kế', 'design']];
+const FILTERS = [
+  ['all', 'Tất cả'],
+  ['clock', 'Đồng hồ'],
+  ['calendar', 'Lịch'],
+  ['other', 'Khác'],
+];
+const CLOCK_MODES = new Set([2, 5, 6, 9, 10, 19, 21]);
+const CALENDAR_MODES = new Set([1, 3, 4, 7, 8, 12, 13, 14, 15]);
+const OTHER_MODES = new Set([11, 16, 17, 24]);
+
+function matchesFilter(layout, filter) {
+  if (filter === 'clock') return CLOCK_MODES.has(layout.mode);
+  if (filter === 'calendar') return CALENDAR_MODES.has(layout.mode);
+  if (filter === 'other') return OTHER_MODES.has(layout.mode);
+  return true;
+}
 
 export default {
   title: 'Màn hình',
@@ -15,14 +31,10 @@ export default {
     const rest = h('div', { class: 'columns' });
     main.append(lead, rest);
 
-    // Painted once: 'change' events re-render the screen often.
-    const templates = W.TEMPLATES.map(t => [t, W.templatePreview(t)]);
-    const placeholder = W.templatePreview(W.TEMPLATES[0]);
-    placeholder.className = 'screen';
-    placeholder.style.opacity = '.45';
-
     /** The slot whose empty card was tapped; the next template goes there unless changed. */
     let wanted = null;
+    let layoutFilter = 'all';
+    let lastPreviewKey = '';
 
     const run = fn => async () => {
       try { await fn(); } catch (e) { toast(e.message, { error: true }); }
@@ -35,7 +47,9 @@ export default {
     }
 
     const pick = mode => run(async () => {
-      if (device.state.status !== 'connected') return connect();
+      if (device.state.status !== 'connected') {
+        if (!(await connect())) return;
+      }
       if (await keepImage()) return;
       await device.syncTime(mode);
       toast('Đã đổi giao diện. Màn đang vẽ lại, chờ khoảng 30 giây.');
@@ -70,7 +84,9 @@ export default {
     }
 
     const pickTemplate = t => run(async () => {
-      if (device.state.status !== 'connected') return connect();
+      if (device.state.status !== 'connected') {
+        if (!(await connect())) return;
+      }
       const file = t.photo ? await choosePhoto() : null;
       if (t.photo && !file) return;
       const { design, env } = W.fromTemplate(t);
@@ -95,11 +111,18 @@ export default {
       render();
     });
 
-    function currentPreview() {
-      const s = device.state;
+    function buildPreview(s) {
+      if (s.status !== 'connected') {
+        return h('div', { class: 'screen empty' },
+          icon('screen', 36),
+          h('strong', {}, 'Chưa kết nối màn'),
+          h('span', { class: 'muted' }, 'Kết nối để xem nội dung đang hiện và đổi giao diện.'));
+      }
       if (s.mode === 0) {
         const thumb = store.get(`thumb.${s.mac}.${s.curSlot}`);
-        return thumb ? h('img', { class: 'screen', src: thumb, alt: `Ảnh trong khe ${s.curSlot + 1}` }) : h('div', { class: 'screen empty' }, 'Màn đang hiện ảnh gửi từ nơi khác.');
+        return thumb
+          ? h('img', { class: 'screen', src: thumb, alt: `Ảnh trong khe ${s.curSlot + 1}` })
+          : h('div', { class: 'screen empty' }, 'Màn đang hiện ảnh gửi từ nơi khác.');
       }
       const design = (s.mode === 22 || s.mode === 23) && store.get(`design.${s.mode - 22}`);
       if (hasDesign(design)) {
@@ -111,59 +134,134 @@ export default {
       return h('div', { class: 'screen', style: 'overflow:hidden', html: previewSvg(layout?.kind || 'month', { temp: s.temp }) });
     }
 
+    // ---- Static lead elements updated in place ----
+    const actBanner = h('a', { class: 'banner', href: '#settings', hidden: true }, 'Màn chưa kích hoạt. Mở Thiết bị để nhập mã.');
+    const previewHolder = h('div', {});
+    const statusTitle = h('strong', {});
+    const factsEl = h('span', { class: 'muted num' });
+    const previewNote = h('p', { class: 'muted', hidden: true }, 'Hình minh họa theo bản lưu trên máy này. Sửa mà chưa gửi thì màn vẫn hiện bản cũ.');
+    const primaryBtn = h('button', { type: 'button', class: 'btn primary block' });
+    primaryBtn.addEventListener('click', run(async () => {
+      const s = device.state;
+      if (s.status !== 'connected') return connect();
+      if (await keepImage()) return;
+      await device.syncTime();
+      toast('Đã đồng bộ giờ. Màn đang vẽ lại, chờ khoảng 30 giây.');
+    }));
+
+    lead.append(
+      actBanner,
+      h('div', { class: 'card' },
+        previewHolder,
+        h('div', { class: 'row between' }, statusTitle, factsEl),
+        previewNote),
+      h('div', { class: 'actionbar' }, primaryBtn));
+
+    // ---- Static rest elements (built once, updated in place to keep focus & avoid SVG rebuilds) ----
+    const mine = designSlots({ device, store, value: -1, onPick: i => {
+      // Always allow activating Design 1/2 when connected, even if this browser lacks a local preview.
+      if (device.state.status === 'connected' || hasDesign(store.get(`design.${i}`))) {
+        if (device.state.status !== 'connected') { mine.value = -1; mine.refresh(); }
+        return pick(22 + i)();
+      }
+      wanted = i;
+      toast(`Chạm một mẫu để cho vào Thiết kế ${i + 1}.`);
+      reveal(templateTitle);
+      templateList.querySelector('button')?.focus({ preventScroll: true });
+    } });
+
+    const templateTitle = h('h2', {}, 'Mẫu có sẵn');
+    const templateButtons = W.TEMPLATES.map(t => h('button', { type: 'button', class: 'layout', onclick: pickTemplate(t) },
+      W.templatePreview(t), h('strong', {}, t.name), h('span', { class: 'muted' }, t.note)));
+    const templateList = h('div', { class: 'layouts' }, templateButtons);
+
+    const filterBar = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Lọc giao diện' },
+      FILTERS.map(([id, label]) => h('button', {
+        type: 'button',
+        'data-filter': id,
+        'aria-pressed': String(id === layoutFilter),
+        onclick: () => {
+          layoutFilter = id;
+          for (const b of filterBar.children) b.setAttribute('aria-pressed', String(b.dataset.filter === layoutFilter));
+          updateLayouts();
+        },
+      }, label)));
+
+    const builtinItems = LAYOUTS.filter(l => l.mode !== 22 && l.mode !== 23).map(l => ({
+      layout: l,
+      btn: h('button', { type: 'button', class: 'layout', onclick: pick(l.mode) },
+        h('span', { html: previewSvg(l.kind, { temp: device.state.temp }) }),
+        h('strong', {}, l.name),
+        h('span', { class: 'muted' }, CONTENTS[l.kind]),
+        h('span', { class: 'muted' }, l.everyMinute ? 'Cập nhật mỗi phút' : 'Cập nhật lúc 0h')),
+    }));
+    const builtinList = h('div', { class: 'layouts' }, builtinItems.map(item => item.btn));
+
+    rest.append(
+      h('div', { class: 'quick' }, QUICK.map(([id, label, ic]) => h('button', { type: 'button', onclick: () => navigate(id) }, icon(ic), label))),
+      h('h2', {}, 'Hai thiết kế trên màn'),
+      mine,
+      h('p', { class: 'muted' }, 'Chạm ô để hiện lên màn (kể cả thiết kế đã gửi từ máy khác). Muốn thay bằng mẫu, chọn bên dưới.'),
+      templateTitle,
+      h('p', { class: 'muted' }, 'Chạm một mẫu, rồi chọn cho vào Thiết kế 1 hay 2.'),
+      templateList,
+      h('h2', {}, 'Giao diện của màn (hầu hết có âm lịch)'),
+      filterBar,
+      builtinList);
+
+    function updateLayouts() {
+      const s = device.state;
+      const connected = s.status === 'connected';
+      const busyRedraw = connected && s.redrawing;
+      for (const { layout, btn } of builtinItems) {
+        btn.hidden = !matchesFilter(layout, layoutFilter);
+        btn.setAttribute('aria-pressed', String(connected && s.mode === layout.mode));
+        btn.disabled = busyRedraw;
+      }
+      for (const btn of templateButtons) btn.disabled = busyRedraw;
+    }
+
     function render() {
       const s = device.state;
       const connected = s.status === 'connected';
       const layout = LAYOUTS.find(l => l.mode === s.mode);
-      const facts = connected ? [s.battery ? `Pin ${s.battery.toFixed(2).replace('.', ',')} V` : null, s.temp != null ? `${s.temp} °C` : null].filter(Boolean).join(' · ') : '';
+      const batteryText = s.battery ? `Pin ${batteryPercent(s.battery * 1000)}% (${s.battery.toFixed(2).replace('.', ',')} V)` : null;
+      const facts = connected ? [batteryText, s.temp != null ? `${s.temp} °C` : null].filter(Boolean).join(' · ') : '';
 
-      lead.replaceChildren(...[
-        connected && s.activated === false ? h('a', { class: 'banner', href: '#settings' }, 'Màn chưa kích hoạt. Mở Thiết bị để nhập mã.') : null,
-        h('div', { class: 'card' },
-          connected ? currentPreview() : placeholder,
-          h('div', { class: 'row between' },
-            h('strong', {}, !connected ? 'Chưa kết nối' : s.mode === 0 ? 'Đang hiện ảnh' : layout?.name || 'Đang đọc…'),
-            h('span', { class: 'muted num' }, facts)),
-          connected && s.mode !== 0 ? h('p', { class: 'muted' }, 'Hình minh họa theo bản lưu trên máy này. Sửa mà chưa gửi thì màn vẫn hiện bản cũ.') : null),
-        h('div', { class: 'actionbar' },
-          connected
-            ? h('button', { class: 'btn primary block', onclick: run(async () => {
-                if (await keepImage()) return;
-                await device.syncTime();
-                toast('Đã đồng bộ giờ.');
-              }) }, icon('clock', 20), 'Đồng bộ giờ')
-            : h('button', { class: 'btn primary block', disabled: s.status === 'connecting', onclick: connect }, s.status === 'connecting' ? 'Đang kết nối…' : 'Kết nối màn')),
-      ].filter(Boolean));
+      actBanner.hidden = !(connected && s.activated === false);
 
-      // The panel keeps two designs; switching between them needs no new upload.
-      const mine = designSlots({ device, store, value: connected ? s.mode - 22 : -1, onPick: i => {
-        if (hasDesign(store.get(`design.${i}`))) {
-          if (!connected) { mine.value = -1; mine.refresh(); } // nothing is showing yet
-          return pick(22 + i)();
-        }
-        wanted = i;
-        toast(`Chạm một mẫu để cho vào Thiết kế ${i + 1}.`);
-        reveal(templateTitle);
-        templateList.querySelector('button').focus({ preventScroll: true });
-      } });
-      const templateTitle = h('h2', {}, 'Mẫu có sẵn');
-      const templateList = h('div', { class: 'layouts' }, templates.map(([t, thumb]) => h('button', { class: 'layout', onclick: pickTemplate(t) },
-        thumb, h('strong', {}, t.name), h('span', { class: 'muted' }, t.note))));
+      const previewKey = connected
+        ? `${s.status}:${s.mac}:${s.mode}:${s.curSlot}:${s.temp}`
+        : 'disconnected';
+      if (previewKey !== lastPreviewKey) {
+        lastPreviewKey = previewKey;
+        previewHolder.replaceChildren(buildPreview(s));
+      }
 
-      rest.replaceChildren(
-        h('div', { class: 'quick' }, QUICK.map(([id, label, ic]) => h('button', { onclick: () => navigate(id) }, icon(ic), label))),
-        h('h2', {}, 'Hai thiết kế trên màn'),
-        mine,
-        h('p', { class: 'muted' }, 'Chạm ô đã có để hiện lên màn. Muốn thay, chọn một mẫu bên dưới.'),
-        templateTitle,
-        h('p', { class: 'muted' }, 'Chạm một mẫu, rồi chọn cho vào Thiết kế 1 hay 2.'),
-        templateList,
-        h('h2', {}, 'Giao diện của màn (hầu hết có âm lịch)'),
-        h('div', { class: 'layouts' }, LAYOUTS.filter(l => l.mode !== 22 && l.mode !== 23).map(l => h('button', { class: 'layout', 'aria-pressed': String(connected && s.mode === l.mode), onclick: pick(l.mode) },
-          h('span', { html: previewSvg(l.kind, { temp: s.temp }) }),
-          h('strong', {}, l.name),
-          h('span', { class: 'muted' }, CONTENTS[l.kind]),
-          h('span', { class: 'muted' }, l.everyMinute ? 'Cập nhật mỗi phút' : 'Cập nhật lúc 0h')))));
+      statusTitle.textContent = !connected ? 'Chưa kết nối' : s.mode === 0 ? 'Đang hiện ảnh' : layout?.name || 'Đang đọc…';
+      factsEl.textContent = facts;
+      previewNote.hidden = !(connected && s.mode !== 0);
+
+      if (connected) {
+        primaryBtn.disabled = s.redrawing;
+        primaryBtn.replaceChildren(...[
+          s.redrawing ? null : icon('clock', 20),
+          s.redrawing ? `Chờ vẽ lại (${s.redrawLeft}s)…` : 'Đồng bộ giờ',
+        ].filter(Boolean));
+      } else {
+        primaryBtn.disabled = s.status === 'connecting' || s.reconnecting;
+        primaryBtn.textContent = s.reconnecting
+          ? 'Đang nối lại…'
+          : s.status === 'connecting'
+            ? 'Đang kết nối…'
+            : device.hasRememberedDevice
+              ? 'Kết nối lại màn'
+              : 'Kết nối màn';
+      }
+
+      mine.value = connected ? s.mode - 22 : -1;
+      mine.refresh();
+      updateLayouts();
     }
 
     device.addEventListener('change', render);

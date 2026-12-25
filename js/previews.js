@@ -77,7 +77,7 @@ const skyline = heights => heights.map((h, i) => box(i * 50 + 4, 250 - h, 42, h)
   Array.from({ length: Math.floor(h / 16) }, (_, j) => box(i * 50 + 12, 258 - h + j * 16, 6, 6, W) + box(i * 50 + 32, 258 - h + j * 16, 6, 6, W)).join('')).join('');
 
 const DRAW = {
-  month: c => t(10, 24, `Tháng ${c.month} - ${c.year}`, 18, { anchor: 'start' }) + t(150, 24, `ÂL ${c.lunarDate} ${c.yearName}`, 15, { anchor: 'start' }) + battery(362, 8) +
+  month: c => t(10, 24, `Tháng ${c.month} - ${c.year}`, 18, { anchor: 'start' }) + t(352, 24, `ÂL ${c.lunarDate} ${c.yearName}`, 14, { anchor: 'end' }) + battery(362, 8) +
     calendar(36, 298, 18, c.now),
 
   clockCalendar: c => frame(3, 3, 394, 294) + t(14, 30, c.full, 17, { fill: R, anchor: 'start' }) + t(236, 30, c.weekday, 16, { fill: R }) + battery(352, 16) + rule(3, 44, 397, 44) +

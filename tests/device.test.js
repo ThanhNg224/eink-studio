@@ -75,11 +75,13 @@ test('commands are refused while the panel redraws', async () => {
   const { mock, device } = await connected({ redrawMs: 50 });
   await device.syncTime(5);
   assert.equal(device.state.redrawing, true);
+  assert.equal(device.state.redrawLeft, 1);
   const writes = mock.writes.length;
   await assert.rejects(device.clear(), /đang vẽ lại/);
   assert.equal(mock.writes.length, writes);
   await new Promise(r => setTimeout(r, 70));
   assert.equal(device.state.redrawing, false);
+  assert.equal(device.state.redrawLeft, 0);
   await device.clear();
 });
 
@@ -194,4 +196,108 @@ test('a lost reply ends the session but keeps the redraw cooldown', async () => 
   delete mock.reply;
   await device.connect();
   await assert.rejects(device.clear(), /đang vẽ lại/);
+});
+
+test('same-session reconnect skips request() unless pick is true', async () => {
+  const { mock, device } = await connected();
+  let requests = 0;
+  const origRequest = mock.request.bind(mock);
+  mock.request = async () => { requests++; return origRequest(); };
+
+  device.disconnect();
+  assert.equal(device.hasRememberedDevice, true);
+  assert.equal(await device.connect(), true);
+  assert.equal(requests, 0);
+
+  device.disconnect();
+  assert.equal(await device.connect({ pick: true }), true);
+  assert.equal(requests, 1);
+});
+
+test('autoConnect connects silently when a device is remembered and stays quiet otherwise', async () => {
+  const emptyMock = new MockTransport();
+  const emptyDevice = new Device(emptyMock, { delay: async () => {}, redrawMs: 0 });
+  assert.equal(await emptyDevice.autoConnect(), false);
+  assert.equal(emptyDevice.state.status, 'disconnected');
+
+  const rememberedMock = new MockTransport(new URLSearchParams('remembered'));
+  const rememberedDevice = new Device(rememberedMock, { delay: async () => {}, redrawMs: 0 });
+  assert.equal(await rememberedDevice.autoConnect(), true);
+  assert.equal(rememberedDevice.state.status, 'connected');
+
+  rememberedDevice.disconnect();
+  assert.equal(await rememberedDevice.autoConnect(), false);
+});
+
+test('unexpected disconnect auto-reconnects when enabled and fires reconnected or lost', async () => {
+  const mock = new MockTransport(new URLSearchParams('remembered'));
+  const device = new Device(mock, { delay: async () => {}, redrawMs: 0, autoReconnect: true, reconnectDelays: [10, 20] });
+  let reconnected = 0, lost = 0;
+  device.addEventListener('reconnected', () => reconnected++);
+  device.addEventListener('lost', () => lost++);
+
+  await device.connect();
+  assert.equal(device.state.status, 'connected');
+
+  // Recover on unexpected drop
+  mock.onDisconnect();
+  assert.equal(device.state.reconnecting, true);
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(device.state.status, 'connected');
+  assert.equal(device.state.reconnecting, false);
+  assert.equal(reconnected, 1);
+  assert.equal(lost, 0);
+
+  // Exhaust retries when connect keeps failing
+  const origConnect = mock.connect.bind(mock);
+  mock.connect = async () => { throw new Error('offline'); };
+  mock.onDisconnect();
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(device.state.status, 'disconnected');
+  assert.equal(device.state.reconnecting, false);
+  assert.equal(lost, 1);
+
+  mock.connect = origConnect;
+  // Explicit disconnect must not auto-reconnect
+  await device.connect();
+  device.disconnect();
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(device.state.status, 'disconnected');
+  assert.equal(reconnected, 1);
+});
+
+test('autoConnect does not preempt active retries and pick cancellation keeps working link', async () => {
+  const mock = new MockTransport(new URLSearchParams('remembered'));
+  const device = new Device(mock, { delay: async () => {}, redrawMs: 0, autoReconnect: true, reconnectDelays: [40, 40] });
+  let reconnected = 0;
+  device.addEventListener('reconnected', () => reconnected++);
+
+  await device.connect();
+  mock.onDisconnect();
+  assert.equal(device.state.reconnecting, true);
+  assert.equal(await device.autoConnect(), false);
+  await new Promise(r => setTimeout(r, 90));
+  assert.equal(device.state.status, 'connected');
+  assert.equal(reconnected, 1);
+
+  // Cancel choosing a replacement device while connected
+  mock.request = async () => { throw Object.assign(new Error('Chưa chọn màn.'), { cancelled: true }); };
+  await assert.rejects(device.connect({ pick: true }), /Chưa chọn màn/);
+  assert.equal(device.state.status, 'connected');
+});
+
+test('loss-triggered reconnect refuses a different device returned by restore', async () => {
+  const mock = new MockTransport(new URLSearchParams('remembered'));
+  const device = new Device(mock, { delay: async () => {}, redrawMs: 0, autoReconnect: true, reconnectDelays: [10] });
+  let lost = 0, reconnected = 0;
+  device.addEventListener('lost', () => lost++);
+  device.addEventListener('reconnected', () => reconnected++);
+
+  await device.connect();
+  mock.restore = async () => { mock.id = 'other-device-2'; return true; };
+  mock.onDisconnect();
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(device.state.status, 'disconnected');
+  assert.equal(lost, 1);
+  assert.equal(reconnected, 0);
 });

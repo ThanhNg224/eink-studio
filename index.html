@@ -21,7 +21,9 @@
   </header>
   <nav class="nav" id="nav" aria-label="Khu vực"></nav>
   <main id="view" tabindex="-1"></main>
-  <div id="toasts" role="status" aria-live="polite"></div>
+  <div id="toasts" aria-hidden="true"></div>
+  <div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="sr-alert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <noscript>Trang này cần JavaScript.</noscript>
   <script type="module" src="js/app.js"></script>
 </body>
