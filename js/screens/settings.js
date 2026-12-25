@@ -1,4 +1,4 @@
-import { h, toast, confirmDialog } from '../ui.js';
+import { h, toast, confirmDialog, reveal } from '../ui.js';
 import { loadImage } from '../render.js';
 
 /** A truncated picture passes the header check, so decode every one before importing. */
@@ -35,7 +35,10 @@ export default {
         h('h2', {}, 'Màn chưa kích hoạt'),
         h('p', {}, 'Gửi mã máy này cho người bán để nhận mã kích hoạt: ', h('strong', { class: 'num' }, device.state.mac || '—')),
         keyInput,
-        h('button', { class: 'btn tonal', onclick: act(async () => { await device.activate(keyInput.value); toast('Đã kích hoạt.'); }) }, 'Kích hoạt'));
+        h('button', { class: 'btn tonal', onclick: act(async () => {
+          try { await device.activate(keyInput.value); } catch (e) { reveal(keyInput); throw e; }
+          toast('Đã kích hoạt.');
+        }) }, 'Kích hoạt'));
     }
 
     function exportData() {
@@ -79,7 +82,7 @@ export default {
         h('details', { class: 'card' }, h('summary', {}, 'Nhật ký kết nối'),
           h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;font-size:.75rem;margin:0' }, device.log.slice(-80).join('\n') || 'Chưa có gì.')),
       ].filter(Boolean));
-      if (typing && keyInput.isConnected) keyInput.focus();
+      if (typing && keyInput.isConnected) keyInput.focus({ preventScroll: true });
     }
 
     main.append(body);

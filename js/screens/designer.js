@@ -1,17 +1,12 @@
-import { h, toast } from '../ui.js';
+import { h, toast, reveal } from '../ui.js';
 import { packIcon, MAX_WIDGETS, TEXT_FIELDS, TEXT_MAX_BYTES } from '../protocol.js';
-import { createCanvas, dither, loadImage, pixels, WIDTH, HEIGHT } from '../render.js';
-import { sendLayout } from '../send.js';
+import { createCanvas, dither, fileImage, loadImage, photoBackground, pixels, WIDTH, HEIGHT } from '../render.js';
+import { designSlots, sendLayout } from '../send.js';
 import * as W from '../widgets.js';
 import { ICONS, ICON_SIZE, drawIcon } from '../icons.js';
 
 const ICON_MAX = 128;
 const COLORS = ['Đen', 'Đỏ', 'Trắng'];
-
-async function fileImage(file) {
-  const url = URL.createObjectURL(file);
-  try { return await loadImage(url); } finally { URL.revokeObjectURL(url); }
-}
 
 /** Threshold to the icon inks (black, red, transparent) at most `max` px wide or tall. */
 function iconArt(image, max) {
@@ -49,7 +44,8 @@ export default {
     canvas.setAttribute('aria-hidden', 'true');
     const outline = h('div', { class: 'ds-outline', hidden: true });
     const stage = h('div', { class: 'ds-stage', tabindex: '0', role: 'application', 'aria-label': 'Bản thiết kế. Phím mũi tên để dời, giữ Shift để dời 10 điểm ảnh.' }, canvas, outline);
-    const tabs = h('div');
+    const slots = designSlots({ device, store, value: slot, word: 'Đang sửa', onPick: i => open(i) });
+    const templatesCard = h('div', { class: 'card' });
     const placed = h('div', { class: 'ds-chips' });
     const props = h('div', { class: 'card' });
     const palette = h('div', { class: 'card' });
@@ -57,9 +53,15 @@ export default {
     const extras = h('div', { class: 'card' });
     const send = h('button', { class: 'btn primary block' });
 
+    let thumbs;
     const save = () => {
       if (!store.set(`design.${slot}`, design)) toast('Không đủ bộ nhớ để lưu. Hãy gỡ ảnh nền hoặc biểu tượng.', { error: true });
+      // Redraw the thumbnails once editing pauses; on every key their pictures would flicker.
+      clearTimeout(thumbs);
+      thumbs = setTimeout(slots.refresh, 400);
+      refreshSend();
     };
+    const needsPhoto = () => !!design.photo && !design.bg;
 
     function paint() {
       W.paintDesign(ctx, design, env);
@@ -198,21 +200,79 @@ export default {
       }));
     }
 
+    const picks = {};
+    /** Must be called straight from a tap, or the browser will not open the file chooser. */
+    function chooseFile(key, onFile) {
+      const target = design;
+      const input = h('input', { type: 'file', accept: 'image/*', hidden: true, oncancel: () => input.remove(), onchange: async () => {
+        const file = input.files[0];
+        input.remove();
+        if (!file) return;
+        const pick = (picks[key] = (picks[key] || 0) + 1); // a slower, older file must not win
+        try {
+          const image = await fileImage(file);
+          if (alive && target === design && pick === picks[key]) await onFile(image);
+        } catch (e) { toast(e.message || 'Không đọc được ảnh.', { error: true }); }
+      } });
+      main.append(input);
+      input.click();
+    }
+
+    // A photo slot is filled edge to edge; a plain background keeps the whole picture.
+    const wholePicture = image => {
+      const { canvas: fitted, ctx: c } = createCanvas();
+      const k = Math.min(WIDTH / image.width, HEIGHT / image.height);
+      c.drawImage(image, (WIDTH - image.width * k) / 2, (HEIGHT - image.height * k) / 2, image.width * k, image.height * k);
+      c.putImageData(dither(c.getImageData(0, 0, WIDTH, HEIGHT)), 0, 0);
+      return fitted;
+    };
+    const setBackground = async image => {
+      design.bg = (design.photo ? photoBackground(image, design.photo) : wholePicture(image)).toDataURL();
+      save();
+      await refreshImages();
+    };
+    // Icon and its widget are saved together, so no tab switch can come between them.
+    const useIcon = (image, url, w, h) => {
+      design.icon = { url, w, h };
+      env.icon = { w, h, image };
+      if (!design.widgets.some(w => w.type === 10) && design.widgets.length < MAX_WIDGETS) add(10);
+      else { refit(); commit(); renderPanels(); }
+      refreshImages().catch(() => toast('Không mở được ảnh đã lưu.', { error: true })); // the new URL voided any decode in flight
+    };
+    const setIcon = image => {
+      let icon = iconArt(image, ICON_MAX);
+      // Two-colour art at full size overflows the panel's icon memory.
+      try { packIcon(icon.art.data, icon.w, icon.h); } catch { icon = iconArt(image, 120); }
+      useIcon(icon.canvas, icon.url, icon.w, icon.h);
+    };
+
+    const applyTemplate = async t => {
+      const target = design;
+      const used = design.widgets.length || design.bg || design.icon || design.texts.some(Boolean);
+      if (used && !(await confirm({ title: `Thay Thiết kế ${slot + 1} bằng «${t.name}»?`, body: 'Thành phần, chữ và hình đang có trong ô này sẽ mất.', ok: 'Thay' }))) return;
+      if (!alive || target !== design) return; // left or switched while the dialog was open
+      for (const key of ['bg', 'icon']) picks[key] = (picks[key] || 0) + 1; // drop files still decoding
+      const next = W.fromTemplate(t);
+      Object.assign(design, next.design);
+      Object.assign(env, { texts: design.texts, icon: next.env.icon, bg: null }); // refit() must see the new pictures
+      refit();
+      renderTexts();
+      select(null);
+      save();
+      stage.scrollIntoView({ block: 'center' });
+      if (t.photo) chooseFile('bg', setBackground);
+      else toast(`Đã đặt mẫu vào Thiết kế ${slot + 1}. Bấm gửi để đưa lên màn.`);
+      await refreshImages();
+    };
+
+    function renderTemplates() {
+      templatesCard.replaceChildren(
+        h('h2', {}, `Thay Thiết kế ${slot + 1} bằng mẫu`),
+        h('div', { class: 'ds-templates' }, W.TEMPLATES.map(t => h('button', { type: 'button', class: 'ds-template', onclick: () => applyTemplate(t) }, W.templatePreview(t), t.name))));
+    }
+
     function renderExtras() {
-      const upload = (label, key, onFile) => {
-        const input = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
-          const file = input.files[0];
-          input.value = '';
-          if (!file) return;
-          const target = design;
-          const pick = (picks[key] = (picks[key] || 0) + 1); // a slower, older file must not win
-          try {
-            const image = await fileImage(file);
-            if (alive && target === design && pick === picks[key]) await onFile(image);
-          } catch (e) { toast(e.message || 'Không đọc được ảnh.', { error: true }); }
-        } });
-        return [input, h('button', { type: 'button', class: 'btn', onclick: () => input.click() }, label)];
-      };
+      const upload = (label, key, onFile) => h('button', { type: 'button', class: 'btn', onclick: () => chooseFile(key, onFile) }, label);
       const gỡ = (key, label) => design[key] ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
         const target = design;
         picks[key] = (picks[key] || 0) + 1; // a file still decoding must not bring it back
@@ -221,49 +281,11 @@ export default {
         await refreshImages();
         if (alive && target === design) { refit(); commit(); }
       } }, label) : null;
-      const setBackground = async image => {
-        const { canvas: fitted, ctx: c } = createCanvas();
-        const k = Math.min(WIDTH / image.width, HEIGHT / image.height);
-        c.drawImage(image, (WIDTH - image.width * k) / 2, (HEIGHT - image.height * k) / 2, image.width * k, image.height * k);
-        c.putImageData(dither(c.getImageData(0, 0, WIDTH, HEIGHT)), 0, 0);
-        design.bg = fitted.toDataURL();
-        save();
-        await refreshImages();
-      };
-      // Icon and its widget are saved together, so no tab switch can come between them.
-      const useIcon = (image, url, w, h) => {
-        design.icon = { url, w, h };
-        env.icon = { w, h, image };
-        if (!design.widgets.some(w => w.type === 10) && design.widgets.length < MAX_WIDGETS) add(10);
-        else { refit(); commit(); renderPanels(); }
-        refreshImages().catch(() => toast('Không mở được ảnh đã lưu.', { error: true })); // the new URL voided any decode in flight
-      };
-      const setIcon = image => {
-        let icon = iconArt(image, ICON_MAX);
-        // Two-colour art at full size overflows the panel's icon memory.
-        try { packIcon(icon.art.data, icon.w, icon.h); } catch { icon = iconArt(image, 120); }
-        useIcon(icon.canvas, icon.url, icon.w, icon.h);
-      };
-      const applyTemplate = async t => {
-        const used = design.widgets.length || design.bg || design.icon || design.texts.some(Boolean);
-        if (used && !(await confirm({ title: `Dùng mẫu «${t.name}»?`, body: 'Thành phần, chữ và hình đang có sẽ được thay bằng mẫu.', ok: 'Dùng mẫu' }))) return;
-        for (const key of ['bg', 'icon']) picks[key] = (picks[key] || 0) + 1; // drop files still decoding
-        const next = W.fromTemplate(t);
-        Object.assign(design, next.design);
-        Object.assign(env, { texts: design.texts, icon: next.env.icon, bg: null }); // refit() must see the new pictures
-        refit();
-        renderTexts();
-        select(null);
-        save();
-        await refreshImages();
-      };
       extras.replaceChildren(...[
-        h('h2', {}, 'Mẫu có sẵn'),
-        h('div', { class: 'ds-templates' }, W.TEMPLATES.map(t => h('button', { type: 'button', class: 'ds-template', onclick: () => applyTemplate(t) }, W.templatePreview(t), t.name))),
         h('h2', {}, 'Viền màn'),
         segmented('Viền màn', [[0, 'Không'], [1, 'Viền đơn'], [2, 'Viền đôi']], design.frame, f => { design.frame = f; commit(); renderExtras(); }),
         h('h2', {}, 'Hình ảnh'),
-        h('div', { class: 'row' }, upload(design.bg ? 'Đổi ảnh nền' : 'Chọn ảnh nền', 'bg', setBackground), gỡ('bg', 'Gỡ ảnh nền')),
+        h('div', { class: 'row' }, upload(design.photo ? (design.bg ? 'Đổi ảnh trong khung' : 'Chọn ảnh cho khung') : design.bg ? 'Đổi ảnh nền' : 'Chọn ảnh nền', 'bg', setBackground), gỡ('bg', design.photo ? 'Gỡ ảnh' : 'Gỡ ảnh nền')),
         h('div', { class: 'ds-icons' }, ICONS.map(({ id, name }) => {
           const art = drawIcon(id);
           const url = art.toDataURL();
@@ -271,16 +293,15 @@ export default {
         })),
         h('div', { class: 'row' }, upload('Dùng hình của bạn', 'icon', setIcon), gỡ('icon', 'Gỡ biểu tượng')),
         h('p', { class: 'muted' }, 'Biểu tượng được chuyển thành đen và đỏ trên nền trong suốt.'),
-      ]);
+      ].filter(Boolean));
     }
 
-    const picks = {};
     async function refreshImages() {
       const target = design;
       const urls = [target.bg, target.icon?.url];
       const [bg, icon] = await Promise.all(urls.map(url => (url ? loadImage(url) : null)));
       if (!alive || target !== design || urls[0] !== target.bg || urls[1] !== target.icon?.url) return;
-      env.bg = bg;
+      env.bg = bg ?? (target.photo ? W.photoPlaceholder(target.photo) : null);
       env.icon = icon ? { w: target.icon.w, h: target.icon.h, image: icon } : null;
       paint();
       renderExtras();
@@ -289,11 +310,14 @@ export default {
     function open(index) {
       slot = index;
       store.set('design.last', slot);
-      design = { frame: 0, widgets: [], texts: [], bg: null, icon: null, ...store.get(`design.${slot}`, {}) };
+      design = { frame: 0, widgets: [], texts: [], bg: null, photo: null, icon: null, ...store.get(`design.${slot}`, {}) };
       env = { texts: design.texts, bg: null, icon: null };
       selected = null;
       drag = null;
-      tabs.replaceChildren(segmented('Bản thiết kế', [[0, 'Thiết kế 1'], [1, 'Thiết kế 2']], slot, open));
+      slots.value = slot;
+      slots.refresh();
+      refreshSend();
+      renderTemplates();
       renderTexts();
       renderExtras();
       paint();
@@ -343,30 +367,36 @@ export default {
     });
 
     const refreshSend = () => {
-      send.textContent = device.state.status === 'connected' ? `Gửi thiết kế ${slot + 1}` : 'Kết nối để gửi';
+      send.textContent = needsPhoto() ? 'Chọn ảnh cho khung' : device.state.status === 'connected' ? `Gửi vào Thiết kế ${slot + 1}` : 'Kết nối để gửi';
+    };
+
+    const showProblem = ({ part, widget, text }) => {
+      if (widget !== undefined) { select(widget); reveal(props); }
+      else if (text !== undefined) reveal(textFields.querySelectorAll('input')[text]);
+      else if (part === 'icon') reveal(extras.querySelector('.ds-icons'));
+      else if (part === 'empty') reveal(templatesCard);
     };
 
     send.addEventListener('click', async () => {
+      if (needsPhoto()) return chooseFile('bg', setBackground);
       if (device.state.status !== 'connected') return connect();
       send.disabled = true;
-      await sendLayout({ device }, slot, design);
+      await sendLayout({ device }, slot, design, showProblem);
       send.disabled = false;
     });
 
     main.append(
       h('div', { class: 'columns lead ds-lead' },
-        h('div', { class: 'card' }, tabs, stage,
+        h('div', { class: 'card' }, slots, stage,
           h('p', { class: 'muted' }, 'Hình xem trước gần đúng; màn tự vẽ. Âm lịch, nhiệt độ và pin chỉ là số ví dụ.'),
           placed),
         props),
-      h('div', { class: 'columns' }, palette, textFields, extras),
+      h('div', { class: 'columns' }, templatesCard, palette, textFields, extras),
       h('div', { class: 'actionbar tools-actions' }, send));
 
-    const onChange = () => refreshSend();
+    const onChange = () => { slots.refresh(); refreshSend(); };
     device.addEventListener('change', onChange);
-    tabs.addEventListener('click', refreshSend);
     open(slot);
-    refreshSend();
     return () => {
       alive = false;
       device.removeEventListener('change', onChange);

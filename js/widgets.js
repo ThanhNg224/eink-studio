@@ -1,5 +1,5 @@
 // Designer widgets (docs/protocol.md §7): metadata, boxes, starting templates and an approximate preview.
-import { createCanvas, snap, INK, RED, PAPER, FONT } from './render.js';
+import { createCanvas, loadImage, snap, INK, RED, PAPER, FONT } from './render.js';
 import { WIDTH, HEIGHT } from './protocol.js';
 import { drawIcon } from './icons.js';
 
@@ -121,16 +121,47 @@ export function fits(widget, env) {
 const at = (type, x, y, extra = {}) => ({ ...create(type), x, y, ...extra });
 const RED_FLAG = 1, WHITE_FLAG = 2, CENTER = 4, RIGHT = 8, FILLED = 0x10;
 
+// A picture on the left; 224 px remain on the right, enough for the 220 px date at 2×.
+const SIDE = { x: 0, y: 0, w: 176, h: 300 };
+const BESIDE_PHOTO = [
+  at(1, 192, 28, { size: 24 }), at(15, 288, 130, { size: 32, flags: CENTER | RED_FLAG }), at(16, 288, 170, { size: 32, flags: CENTER }),
+  at(17, 208, 212, { size: 40, flags: RED_FLAG }), at(4, 244, 228, { flags: CENTER }), at(3, 280, 229), at(8, 288, 264, { flags: CENTER | 0x20 }),
+];
+
+/** Ready-made lines offered when sending a template with one line of text. */
+export const QUOTES = ['Đi làm vì đam mê!', 'Cố lên, sắp cuối tuần rồi!', 'Uống đủ nước nhé!', 'Bình tĩnh mà sống', 'Tiền về như nước!', 'Hôm nay trời đẹp quá!'];
+
+/** Text widgets sized for their place: a line wider than `room` px drops to a smaller size. */
+export function fitTexts(widgets, texts, room) {
+  return widgets.map(widget => {
+    const i = textIndex(widget.type);
+    if (i < 0) return { ...widget };
+    const from = scale(widget.size);
+    let k = from;
+    while (k > 1 && 8 * texts[i].length * k > room) k--;
+    return k === from ? { ...widget } : { ...widget, size: 16 * k, y: widget.y + 8 * (from - k) };
+  });
+}
+
 // No month grids and no lunar calendar: the day and the month are enough.
+// `room` is the width in px each line of text may take.
 export const TEMPLATES = [
   {
-    name: 'Bảng thông tin', note: 'Giờ, ngày, ngày lễ, pin, nhiệt độ, khẩu hiệu', frame: 0, texts: ['Đi làm vì đam mê!'], icon: () => drawIcon('coffee'),
+    name: 'Bảng thông tin', note: 'Giờ, ngày, ngày lễ, pin, nhiệt độ, khẩu hiệu', frame: 0, texts: ['Đi làm vì đam mê!'], room: 308, icon: () => drawIcon('coffee'),
     widgets: [
       at(19, 0, 0, { size: 100, param: 12, flags: FILLED | RED_FLAG }), at(15, 14, 8, { size: 32, flags: WHITE_FLAG }), at(16, 386, 16, { flags: RIGHT | WHITE_FLAG }),
       at(1, 10, 60), at(19, 260, 58, { size: 32, param: 27 }), at(4, 324, 70, { size: 32, flags: CENTER }), at(17, 284, 114, { size: 20, param: 1 }), at(3, 280, 132),
       at(17, 10, 178, { size: 95, param: 3, flags: RED_FLAG }), at(23, 200, 192),
       at(19, 10, 220, { size: 95, param: 18 }), at(10, 24, 236), at(8, 222, 240, { size: 32, flags: CENTER }),
     ],
+  },
+  {
+    name: 'Ảnh và giờ', note: 'Ảnh của bạn bên trái; giờ, ngày, pin, nhiệt độ', frame: 0, texts: ['Đi làm vì đam mê!'], room: 216,
+    photo: SIDE, widgets: BESIDE_PHOTO,
+  },
+  {
+    name: 'Pixel art và giờ', note: 'Pixel art bên trái, giữ nét; giờ, ngày, pin, nhiệt độ', frame: 0, texts: ['Đi làm vì đam mê!'], room: 216,
+    photo: { ...SIDE, pixel: true }, widgets: BESIDE_PHOTO,
   },
   {
     name: 'Giờ thật to', note: 'Giờ, thứ ngày, ngày lễ, pin, nhiệt độ', frame: 2, texts: [],
@@ -140,7 +171,7 @@ export const TEMPLATES = [
     ],
   },
   {
-    name: 'Tờ lịch ngày', note: 'Ngày lớn, giờ, ngày lễ, pin, nhiệt độ', frame: 1, texts: ['Chúc bạn một ngày vui'],
+    name: 'Tờ lịch ngày', note: 'Ngày lớn, giờ, ngày lễ, pin, nhiệt độ', frame: 1, texts: ['Chúc bạn một ngày vui'], room: 384,
     widgets: [
       at(19, 12, 12, { size: 38, param: 11, flags: FILLED | RED_FLAG }), at(19, 12, 12, { size: 38, param: 55 }), at(15, 88, 26, { flags: CENTER | WHITE_FLAG }),
       at(20, 52, 76, { flags: RED_FLAG }), at(22, 88, 196, { flags: CENTER }),
@@ -154,19 +185,49 @@ export const TEMPLATES = [
   },
   { name: 'Chỉ giờ', note: 'Chỉ đồng hồ', frame: 0, texts: [], widgets: [at(1, 12, 68, { size: 64 })] },
   {
-    name: 'Lời nhắc', note: 'Hai dòng chữ, giờ, ngày', frame: 0, texts: ['Nhắc việc hôm nay', 'Uống đủ nước nhé!'],
+    name: 'Lời nhắc', note: 'Hai dòng chữ, giờ, ngày', frame: 0, texts: ['Nhắc việc hôm nay', 'Uống đủ nước nhé!'], room: 384,
     widgets: [at(19, 0, 0, { size: 100, param: 14, flags: FILLED | RED_FLAG }), at(8, 200, 12, { size: 32, flags: CENTER | WHITE_FLAG }), at(9, 200, 76, { size: 32, flags: CENTER }), at(17, 40, 118, { size: 80 }), at(1, 81, 134, { size: 32 }), at(5, 200, 264, { flags: CENTER })],
   },
 ];
+
+/** Stands in for the photo until one is picked. */
+export function photoPlaceholder({ x, y, w, h, pixel }) {
+  const { canvas, ctx } = createCanvas();
+  ctx.strokeStyle = ctx.fillStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 8, y + 8, w - 16, h - 16);
+  ctx.beginPath();
+  [[0.1, 0.7], [0.35, 0.45], [0.52, 0.6], [0.68, 0.48], [0.9, 0.7]].forEach(([px, py]) => ctx.lineTo(x + px * w, y + py * h));
+  ctx.fill();
+  ctx.fillStyle = RED;
+  ctx.beginPath();
+  ctx.arc(x + w * 0.68, y + h * 0.28, Math.min(w, h) * 0.09, 0, 2 * Math.PI);
+  ctx.fill();
+  text(ctx, pixel ? 'Pixel art' : 'Ảnh của bạn', x + w / 2, y + h * 0.82, 20, { weight: 700, color: INK, maxWidth: w - 24 });
+  return canvas;
+}
 
 /** A template as an editable design plus what draw() needs to preview it. */
 export function fromTemplate(t) {
   const art = t.icon?.();
   const texts = [...t.texts];
   return {
-    design: { frame: t.frame, widgets: structuredClone(t.widgets), texts, bg: null, icon: art ? { url: art.toDataURL(), w: art.width, h: art.height } : null },
-    env: { texts, icon: art ? { w: art.width, h: art.height, image: art } : null },
+    design: { frame: t.frame, widgets: structuredClone(t.widgets), texts, bg: null, photo: t.photo ? { ...t.photo } : null, icon: art ? { url: art.toDataURL(), w: art.width, h: art.height } : null },
+    env: { texts, bg: t.photo ? photoPlaceholder(t.photo) : null, icon: art ? { w: art.width, h: art.height, image: art } : null },
   };
+}
+
+/** A canvas showing a saved design, repainted once its pictures have loaded. */
+export function designCanvas(design) {
+  const { canvas, ctx } = createCanvas();
+  const env = { texts: design.texts || [], bg: design.photo ? photoPlaceholder(design.photo) : null, icon: null };
+  paintDesign(ctx, design, env);
+  Promise.all([design.bg, design.icon?.url].map(url => (url ? loadImage(url) : null))).then(([bg, image]) => {
+    if (bg) env.bg = bg;
+    env.icon = image ? { w: design.icon.w, h: design.icon.h, image } : null;
+    paintDesign(ctx, design, env);
+  }).catch(() => {}); // the designer screen reports unreadable pictures
+  return canvas;
 }
 
 /** A new canvas showing the template. */

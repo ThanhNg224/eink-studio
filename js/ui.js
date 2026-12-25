@@ -43,15 +43,26 @@ export function toast(message, { error = false } = {}) {
   setTimeout(() => el.remove(), error ? 6000 : 3500);
 }
 
+/** Bring the user to what needs fixing: scroll there, focus it and outline it for a moment. */
+export function reveal(el) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.classList.add('flash'); // first, so its scroll margin counts
+  el.scrollIntoView({ block: el.offsetHeight > innerHeight / 2 ? 'start' : 'center', behavior: still ? 'auto' : 'smooth' });
+  (el.matches('input, textarea, select, button') ? el : el.querySelector('input, textarea, select, button'))?.focus({ preventScroll: true });
+  setTimeout(() => el.classList.remove('flash'), 2500);
+}
+
 /** Resolves true when the user confirms. */
-export function confirmDialog({ title, body, ok = 'Tiếp tục', cancel = 'Hủy', danger = false }) {
+export function confirmDialog({ title, body, content = [], ok = 'Tiếp tục', cancel = 'Hủy', danger = false }) {
   return new Promise(resolve => {
     const d = h('dialog', {},
       h('form', { method: 'dialog' },
         h('h2', {}, title),
         body ? h('p', {}, body) : null,
+        content,
         h('div', { class: 'actions' },
-          h('button', { class: 'btn', value: 'no' }, cancel),
+          // Not a submit button, so Enter in a field means OK.
+          h('button', { type: 'button', class: 'btn', onclick: () => d.close('no') }, cancel),
           h('button', { class: danger ? 'btn danger' : 'btn tonal', value: 'yes' }, ok))));
     d.addEventListener('close', () => { d.remove(); resolve(d.returnValue === 'yes'); });
     document.body.append(d);

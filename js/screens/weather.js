@@ -1,4 +1,4 @@
-import { h } from '../ui.js';
+import { h, reveal } from '../ui.js';
 import { createCanvas, snap, fit, INK, RED, PAPER, FONT, WIDTH, HEIGHT } from '../render.js';
 import { slotPicker, sendPicture } from '../send.js';
 import { condition, searchUrl, forecastUrl, parsePlaces, parseForecast, longDate, weekday, clock, dayMonth } from '../weather-data.js';
@@ -153,8 +153,9 @@ export default {
 
     function refresh() {
       const connected = device.state.status === 'connected';
-      send.textContent = connected ? 'Gửi lên màn' : 'Kết nối để gửi';
-      send.disabled = connected && (!data || loading);
+      // With nothing to send, the button leads to what is missing.
+      send.textContent = !place ? 'Chọn địa điểm' : !data && !loading ? 'Tải lại dự báo' : connected ? 'Gửi lên màn' : 'Kết nối để gửi';
+      send.disabled = loading;
       reload.hidden = !place;
       reload.disabled = loading;
       status.textContent = loading ? 'Đang tải dự báo…' : error;
@@ -221,6 +222,8 @@ export default {
     }
 
     send.addEventListener('click', async () => {
+      if (!place) return reveal(query);
+      if (!data) return load();
       send.disabled = true;
       await sendPicture(ctx, canvas, picker.value);
       picker.refresh();

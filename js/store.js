@@ -31,11 +31,14 @@ const isWidget = w => isObject(w) && within(w.type, 1, 34) && w.type !== 31
   && ['size', 'flags', 'param'].every(k => within(w[k], 0, 255));
 const isIcon = v => isObject(v) && within(v.w, 1, 176) && within(v.h, 1, 176) && isPicture(v.url, v.w, v.h);
 
+const isArea = a => isObject(a) && within(a.x, 0, 399) && within(a.y, 0, 299) && within(a.w, 1, 400 - a.x) && within(a.h, 1, 300 - a.y) && isFlag(a.pixel);
+
 const isDesign = v => isObject(v)
   && (v.frame === undefined || within(v.frame, 0, 2))
   && Array.isArray(v.widgets) && v.widgets.length <= 20 && v.widgets.every(isWidget)
   && (v.texts === undefined || (Array.isArray(v.texts) && v.texts.every(t => t === null || isText(t))))
   && (!v.bg || isPicture(v.bg, 400, 300))
+  && (!v.photo || isArea(v.photo))
   && (!v.icon || isIcon(v.icon));
 
 const SCHEMA = [

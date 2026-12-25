@@ -21,6 +21,23 @@ test('fits rejects widgets larger than the panel', () => {
   assert.equal(W.fits({ ...W.create(34), size: 48 }, env), false);
 });
 
+test('a photo template keeps its widgets off the photo', () => {
+  for (const t of W.TEMPLATES.filter(t => t.photo)) {
+    for (const w of t.widgets) assert.ok(W.box(w, { texts: t.texts, icon: null }).x >= t.photo.x + t.photo.w, `${t.name}: type ${w.type}`);
+  }
+});
+
+test('every offered line fits its template, shrinking when it must', () => {
+  for (const t of W.TEMPLATES.filter(t => t.texts.length === 1)) {
+    for (const quote of W.QUOTES) {
+      assert.ok(8 * quote.length <= t.room && Buffer.byteLength(quote) <= 47, `${t.name}: ${quote}`);
+      const widgets = W.fitTexts(t.widgets, [quote], t.room);
+      for (const w of widgets.filter(w => w.type === 8)) assert.ok(W.box(w, { texts: [quote], icon: null }).w <= t.room, `${t.name}: ${quote}`);
+      encodeLayout({ ...t, widgets, texts: [quote] });
+    }
+  }
+});
+
 test('templates use no month grid and no lunar calendar', () => {
   const banned = [6, 7, 24, 25, 26, 27, 29, 30, 33, 34];
   for (const t of W.TEMPLATES) assert.ok(!t.widgets.some(w => banned.includes(w.type)), t.name);

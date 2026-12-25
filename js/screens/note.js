@@ -1,4 +1,4 @@
-import { h, toast } from '../ui.js';
+import { h, toast, reveal } from '../ui.js';
 import { NOTE_MAX_BYTES } from '../protocol.js';
 
 export default {
@@ -16,12 +16,16 @@ export default {
       meter.style.color = used > NOTE_MAX_BYTES ? 'var(--danger)' : '';
       const connected = device.state.status === 'connected';
       send.textContent = connected ? 'Gửi ghi chú' : 'Kết nối để gửi';
-      send.disabled = connected && used > NOTE_MAX_BYTES;
+      send.disabled = false; // a too-long note is explained on tap
     };
     area.addEventListener('input', () => { store.set('note', area.value); refresh(); });
     send.addEventListener('click', async () => {
       if (device.state.status !== 'connected') return connect();
       const text = area.value.trim();
+      if (bytes(text) > NOTE_MAX_BYTES) {
+        toast('Ghi chú quá dài, hãy rút gọn.', { error: true });
+        return reveal(area);
+      }
       // An empty note clears the one on the panel.
       if (!text && !await confirm({ title: 'Xóa ghi chú trên màn?', body: 'Ô ghi chú đang trống, gửi đi sẽ xóa ghi chú màn đang lưu.', ok: 'Xóa' })) return;
       send.disabled = true;

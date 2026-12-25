@@ -1,5 +1,5 @@
-import { h, toast } from '../ui.js';
-import { timetableIndex, timetableMaxChars } from '../protocol.js';
+import { h, toast, reveal } from '../ui.js';
+import { encodeTimetable, timetableIndex, timetableMaxChars } from '../protocol.js';
 import { createCanvas, snap, fit, WIDTH, HEIGHT, INK, RED, PAPER, FONT } from '../render.js';
 
 const DAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -131,7 +131,17 @@ export default {
     const refreshSend = () => {
       send.textContent = device.state.status === 'connected' ? 'Gửi thời khóa biểu' : 'Kết nối để gửi';
     };
+    /** Shows the cell to fix: the first over-long one, else where to start typing. */
+    function showCell() {
+      const input = grid.querySelector('input[aria-invalid="true"]') || grid.querySelector('input');
+      selectDay(Number(input.dataset.day));
+      reveal(input);
+    }
     send.addEventListener('click', async () => {
+      try { encodeTimetable(table); } catch (e) {
+        toast(e.message, { error: true });
+        return showCell();
+      }
       if (device.state.status !== 'connected') return connect();
       const progress = busy('Đang gửi thời khóa biểu');
       try {

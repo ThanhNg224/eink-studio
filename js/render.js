@@ -91,6 +91,31 @@ export function fit(ctx, text, maxWidth) {
   return `${s}…`;
 }
 
+/**
+ * A 400×300 canvas with `image` placed in `area` in the three inks; white elsewhere.
+ * A photo is cropped to fill the area and dithered. Pixel art (area.pixel) stays whole and hard-edged.
+ */
+export function photoBackground(image, { x, y, w, h, pixel }) {
+  const { canvas, ctx } = createCanvas();
+  if (pixel) {
+    const fit = Math.min(w / image.width, h / image.height);
+    const k = fit >= 1 ? Math.floor(fit) : fit; // whole multiples keep every art pixel the same size
+    const width = Math.round(image.width * k), height = Math.round(image.height * k);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(image, x + Math.floor((w - width) / 2), y + Math.floor((h - height) / 2), width, height);
+  } else {
+    const k = Math.max(w / image.width, h / image.height);
+    ctx.drawImage(image, (image.width - w / k) / 2, (image.height - h / k) / 2, w / k, h / k, x, y, w, h);
+  }
+  ctx.putImageData(dither(ctx.getImageData(x, y, w, h), pixel ? { method: 'none', contrast: 1 } : undefined), x, y);
+  return canvas;
+}
+
+export async function fileImage(file) {
+  const url = URL.createObjectURL(file);
+  try { return await loadImage(url); } finally { URL.revokeObjectURL(url); }
+}
+
 export async function loadImage(url) {
   const image = new Image();
   image.src = url;

@@ -1,6 +1,6 @@
 // Shared send flows: pictures (image, weather, to-do) and custom designs (designer, home).
 import { h, toast, confirmDialog, busy } from './ui.js';
-import { encodeLayout, packIcon, packPlanes, PICTURE_SLOTS } from './protocol.js';
+import { encodeLayout, packIcon, packPlanes, PICTURE_SLOTS, TEXT_MAX_BYTES } from './protocol.js';
 import { loadImage, pixels } from './render.js';
 import * as W from './widgets.js';
 
@@ -57,8 +57,40 @@ export async function sendPicture({ device, store, connect }, canvas, slot) {
   }
 }
 
-/** Send a custom design to design slot 0 or 1 and show it. Returns true when sent. */
-export async function sendLayout({ device }, slot, design) {
+export const hasDesign = design => !!(design?.widgets?.length || design?.bg);
+
+/**
+ * The panel's two design slots as cards with what each one holds.
+ * `value` is the highlighted slot (-1 for none) and `word` says what highlighting means here.
+ */
+export function designSlots({ device, store, value = 0, word = '', onPick = () => {} }) {
+  const el = h('div', { class: 'design-slots', role: 'group', 'aria-label': 'Hai ô thiết kế của màn' });
+  el.value = value;
+  el.refresh = () => {
+    const focused = [...el.children].indexOf(document.activeElement);
+    const { status, mode } = device.state;
+    el.replaceChildren(...[0, 1].map(i => {
+      const design = store.get(`design.${i}`);
+      const showing = status === 'connected' && mode === 22 + i;
+      const note = [i === el.value && word, showing && 'Đang hiện trên màn'].filter(Boolean).join(' · ');
+      return h('button', { type: 'button', class: 'design-slot', 'aria-pressed': String(i === el.value), onclick: () => { el.value = i; el.refresh(); onPick(i); } },
+        hasDesign(design) ? W.designCanvas(design) : h('span', { class: 'design-blank' }, 'Trống'),
+        h('strong', {}, `Thiết kế ${i + 1}`),
+        h('span', { class: 'design-note' }, note || (hasDesign(design) ? 'Đã có thiết kế' : 'Chưa có gì')));
+    }));
+    if (focused >= 0) el.children[focused].focus({ preventScroll: true });
+  };
+  el.refresh();
+  return el;
+}
+
+const problem = (message, where) => Object.assign(new Error(message), { where });
+
+/**
+ * Send a custom design to design slot 0 or 1 and show it. Returns true when sent.
+ * `onProblem` gets where the design needs fixing: {part}, {widget} or {text}.
+ */
+export async function sendLayout({ device }, slot, design, onProblem) {
   // Copy before the first await so later edits or a tab switch cannot mix into this send.
   const snapshot = structuredClone(design);
   snapshot.texts ||= [];
@@ -67,12 +99,15 @@ export async function sendLayout({ device }, slot, design) {
   let dialog;
   try {
     // An empty design would wipe the panel's, e.g. from a browser that never had it.
-    if (!snapshot.widgets.length && !snapshot.bg) throw new Error('Thiết kế đang trống. Thêm thành phần hoặc chọn một mẫu trước khi gửi.');
+    if (!snapshot.widgets.length && !snapshot.bg) throw problem('Thiết kế đang trống. Thêm thành phần hoặc chọn một mẫu trước khi gửi.', { part: 'empty' });
+    if (snapshot.photo && !snapshot.bg) throw problem('Hãy chọn ảnh cho khung ảnh trước khi gửi.', { part: 'photo' });
+    const long = snapshot.texts.findIndex(t => new TextEncoder().encode((t || '').normalize('NFC')).length > TEXT_MAX_BYTES);
+    if (long >= 0) throw problem(`Chữ ${long + 1} dài quá, hãy rút gọn.`, { text: long });
     encodeLayout(layout); // fail before anything reaches the panel
-    if (usesIcon && !snapshot.icon) throw new Error('Hãy chọn hình cho biểu tượng, hoặc xóa thành phần đó.');
+    if (usesIcon && !snapshot.icon) throw problem('Hãy chọn hình cho biểu tượng, hoặc xóa thành phần đó.', { part: 'icon' });
     const sizes = { texts: snapshot.texts, icon: snapshot.icon };
     const tooBig = snapshot.widgets.find(w => !W.fits(w, sizes));
-    if (tooBig) throw new Error(`«${W.widgetName(tooBig.type)}» lớn hơn màn. Hãy giảm cỡ hoặc rút ngắn chữ.`);
+    if (tooBig) throw problem(`«${W.widgetName(tooBig.type)}» lớn hơn màn. Hãy giảm cỡ hoặc rút ngắn chữ.`, { widget: snapshot.widgets.indexOf(tooBig) });
     snapshot.widgets.forEach(w => { const { x, y } = W.box(w, sizes); W.place(w, x, y, sizes); }); // keep every box on the panel
     const icon = usesIcon ? packIcon(pixels(await loadImage(snapshot.icon.url)).data, snapshot.icon.w, snapshot.icon.h) : null;
     const background = snapshot.bg ? packPlanes(pixels(await loadImage(snapshot.bg)).data) : null;
@@ -83,6 +118,7 @@ export async function sendLayout({ device }, slot, design) {
     return true;
   } catch (e) {
     toast(e.message, { error: true });
+    if (e.where) onProblem?.(e.where);
     return false;
   } finally {
     dialog?.close();
