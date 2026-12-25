@@ -4,10 +4,14 @@ Web app for a 4.2" 400×300 black/white/red e-ink panel (BLE name `DIY-4_2-…`,
 
 **Open:** https://thanhng224.github.io/eink-studio/
 
+![E-ink Studio](icons/og.png)
+
 1. Turn on Bluetooth, open the page in Chrome (macOS or Android), press «Kết nối màn» and pick the panel.
 2. Tap a template or a built-in layout to send it. The panel takes about 30 seconds to redraw.
 
 GitHub Pages serves the `main` branch as is, so a push deploys.
+
+On Android, Chrome's menu › «Add to Home screen» installs it as an app.
 
 Static files, no build step, no dependencies. Needs Web Bluetooth: Chrome on macOS or Android (not Safari).
 
