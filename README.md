@@ -8,7 +8,7 @@ Web app for a 4.2" 400×300 black/white/red e-ink panel (BLE name `DIY-4_2-…`,
 
 1. Turn on Bluetooth, open the page in Chrome (macOS or Android), press «Kết nối màn» and pick the panel.
 2. Tap a template or a built-in layout to send it. The panel takes about 30 seconds to redraw.
-3. While one of your two designs is showing, «Đổi chữ, ảnh» changes its lines or picture and keeps the layout. Only designs saved in this browser at this address can be changed this way.
+3. Tap one of your two designs (or «Đổi chữ, ảnh» while it is showing) to change its lines or picture and keep the layout. The panel redraws only when something is new. Only designs saved in this browser at this address can be changed.
 
 GitHub Pages serves the `main` branch as is, so a push deploys.
 

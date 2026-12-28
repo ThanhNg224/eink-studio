@@ -50,6 +50,7 @@ export default {
       if (device.state.status !== 'connected') {
         if (!(await connect())) return;
       }
+      if (device.state.mode === mode) return toast('Màn đang hiện giao diện này.');
       if (await keepImage()) return;
       await device.syncTime(mode);
       toast('Đã đổi giao diện. Màn đang vẽ lại, chờ khoảng 30 giây.');
@@ -113,23 +114,40 @@ export default {
     });
 
     /** The custom design on screen, if this browser has it and it has a line or a picture to change. */
-    function editableDesign(s) {
+    function editableSlot(s) {
       if (s.status !== 'connected' || (s.mode !== 22 && s.mode !== 23)) return null;
-      const slot = s.mode - 22;
-      const design = store.get(`design.${slot}`);
-      const has = design && (design.photo || design.bg || design.widgets?.some(w => W.textIndex(w.type) >= 0));
-      return has && hasDesign(design) ? { slot, design } : null;
+      const design = store.get(`design.${s.mode - 22}`);
+      const has = design?.photo || design?.bg || design?.widgets?.some(w => W.textIndex(w.type) >= 0);
+      return has && hasDesign(design) ? s.mode - 22 : null;
     }
 
-    /** Change the lines and the picture of the design on screen without touching its layout. */
-    const quickEdit = () => run(async () => {
-      const current = editableDesign(device.state);
-      if (!current) return;
-      const { slot, design } = current;
+    async function show(slot) {
+      await device.syncTime(22 + slot);
+      toast('Đã đổi giao diện. Màn đang vẽ lại, chờ khoảng 30 giây.');
+    }
+
+    /**
+     * One dialog per design: change its lines or picture, or just put it on screen.
+     * The panel redraws once at most, and not at all when there is nothing new to show.
+     */
+    async function openDesign(slot) {
+      if (device.state.status !== 'connected') {
+        if (!(await connect())) return;
+      }
+      const title = `Thiết kế ${slot + 1}`;
+      const overPicture = device.state.mode === 0 ? 'Ảnh đang hiện sẽ được thay (ảnh trong khe vẫn còn).' : '';
+      const design = store.get(`design.${slot}`);
+      if (!hasDesign(design)) {
+        const unsaved = 'Trình duyệt này chưa lưu thiết kế này nên không xem trước hay sửa được.';
+        if (device.state.mode === 22 + slot) return toast(`${title} đang hiện trên màn. ${unsaved}`);
+        if (await confirmDialog({ title, body: `${unsaved} ${overPicture}`, ok: 'Hiện lên màn' })) await show(slot);
+        return;
+      }
+
       const texts = Array.from(design.texts || [], t => t || '');
       let draft = { ...design, texts };
-      let newPhoto = false;
-      let decoding = Promise.resolve(); // Send waits for a picture still being read
+      let reading = 0; // pictures still being read
+      let decoding = Promise.resolve();
       const load = url => (url ? loadImage(url).catch(() => null) : null);
       const [bg, image] = await Promise.all([load(design.bg), load(design.icon?.url)]);
       const env = { texts, bg: bg ?? (design.photo ? W.photoPlaceholder(design.photo) : null), icon: image ? { w: design.icon.w, h: design.icon.h, image } : null };
@@ -138,6 +156,20 @@ export default {
       const paint = () => { env.texts = draft.texts; W.paintDesign(ctx, draft, env); };
 
       const used = [...new Set(design.widgets.map(w => W.textIndex(w.type)).filter(i => i >= 0))].sort();
+      const changed = () => draft.bg !== design.bg || used.some(i => (draft.texts[i] || '') !== (texts[i] || ''));
+
+      /** The main button says what it will do, and is off when that would be nothing. */
+      let ok;
+      const label = () => {
+        if (!ok) return;
+        const { status, redrawing, redrawLeft, mode } = device.state;
+        const offline = status !== 'connected'; // keep the dialog and the typed text until it is back
+        const idle = !changed() && mode === 22 + slot;
+        ok.textContent = offline ? 'Mất kết nối' : reading ? 'Đang đọc ảnh…' : redrawing ? `Chờ vẽ lại (${redrawLeft}s)…`
+          : changed() ? 'Gửi' : idle ? 'Đang hiện trên màn' : 'Hiện lên màn';
+        ok.disabled = !!(offline || reading || redrawing || idle);
+      };
+
       const fields = used.map(i => {
         const widget = design.widgets.find(w => W.textIndex(w.type) === i);
         const template = W.templateOf(design, widget);
@@ -152,12 +184,13 @@ export default {
             || draft.widgets.some(w => W.textIndex(w.type) === i && !W.fits(w, { texts: next, icon: design.icon }));
           input.setCustomValidity(long ? 'Câu quá dài cho màn, hãy rút gọn.' : initial && !next[i] ? 'Hãy nhập chữ.' : '');
           paint();
+          label();
         };
         input.addEventListener('input', update);
         const chips = used.length === 1 && h('div', { class: 'ds-chips' }, W.QUOTES.filter(q => q.length <= max).map(quote =>
           h('button', { type: 'button', class: 'ds-chip', onclick: () => { input.value = quote; update(); } }, quote)));
-        const label = used.length === 1 ? 'Chữ trên màn' : `Chữ ${i + 1}`;
-        return [h('label', { class: 'field' }, `${label} (tối đa ${max} ký tự)`, input), chips];
+        const name = used.length === 1 ? 'Chữ trên màn' : `Chữ ${i + 1}`;
+        return [h('label', { class: 'field' }, `${name} (tối đa ${max} ký tự)`, input), chips];
       });
 
       let photoRow = null;
@@ -166,26 +199,34 @@ export default {
         file.addEventListener('change', () => {
           const chosen = file.files[0];
           if (!chosen) return;
+          reading++;
+          label();
           decoding = decoding.then(run(async () => {
             const picture = await fileImage(chosen);
             env.bg = design.photo ? photoBackground(picture, design.photo) : wholePicture(picture);
             draft = { ...draft, bg: env.bg.toDataURL() };
-            newPhoto = true;
             paint();
-          }));
+          })).then(() => { reading--; label(); });
         });
         photoRow = h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Đổi ảnh'), file);
       }
 
       paint();
       const content = [canvas, photoRow, ...fields.flat()].filter(Boolean);
-      if (!(await confirmDialog({ title: `Đổi nhanh Thiết kế ${slot + 1}`, body: 'Bố cục giữ nguyên.', content, ok: 'Gửi' }))) return;
-      await decoding;
-      if (!(await sendLayout({ device }, slot, draft, undefined, { keepBackground: !newPhoto }))) return;
+      const answer = confirmDialog({ title, body: overPicture, content, ok: 'Gửi', cancel: 'Đóng' });
+      ok = canvas.closest('dialog').querySelector('button[value=yes]');
+      label();
+      device.addEventListener('change', label);
+      const yes = await answer;
+      device.removeEventListener('change', label);
+      if (!yes) return;
+      if (!changed()) return show(slot);
+      if (!(await sendLayout({ device }, slot, draft, undefined, { keepBackground: draft.bg === design.bg }))) return;
       store.set(`design.${slot}`, draft);
+      store.set('design.last', slot);
       lastPreviewKey = '';
       render();
-    });
+    }
 
     function buildPreview(s) {
       if (s.status !== 'connected') {
@@ -225,7 +266,10 @@ export default {
       toast('Đã đồng bộ giờ. Màn đang vẽ lại, chờ khoảng 30 giây.');
     }));
 
-    const quickBtn = h('button', { type: 'button', class: 'btn tonal block', hidden: true, onclick: quickEdit() }, 'Đổi chữ, ảnh');
+    const quickBtn = h('button', { type: 'button', class: 'btn tonal block', hidden: true, onclick: run(async () => {
+      const slot = editableSlot(device.state);
+      if (slot !== null) await openDesign(slot);
+    }) }, 'Đổi chữ, ảnh');
 
     lead.append(
       actBanner,
@@ -237,11 +281,11 @@ export default {
 
     // ---- Static rest elements (built once, updated in place to keep focus & avoid SVG rebuilds) ----
     const mine = designSlots({ device, store, value: -1, onPick: i => {
-      // Always allow activating Design 1/2 when connected, even if this browser lacks a local preview.
-      if (device.state.status === 'connected' || hasDesign(store.get(`design.${i}`))) {
-        if (device.state.status !== 'connected') { mine.value = -1; mine.refresh(); }
-        return pick(22 + i)();
-      }
+      // Nothing is on screen yet just because its card was tapped.
+      mine.value = device.state.status === 'connected' ? device.state.mode - 22 : -1;
+      mine.refresh();
+      // Connected, any slot can be shown, even one this browser has no copy of.
+      if (device.state.status === 'connected' || hasDesign(store.get(`design.${i}`))) return run(() => openDesign(i))();
       wanted = i;
       toast(`Chạm một mẫu để cho vào Thiết kế ${i + 1}.`);
       reveal(templateTitle);
@@ -279,7 +323,7 @@ export default {
       h('div', { class: 'quick' }, QUICK.map(([id, label, ic]) => h('button', { type: 'button', onclick: () => navigate(id) }, icon(ic), label))),
       h('h2', {}, 'Hai thiết kế trên màn'),
       mine,
-      h('p', { class: 'muted' }, 'Chạm ô để hiện lên màn (kể cả thiết kế đã gửi từ máy khác). Muốn thay bằng mẫu, chọn bên dưới.'),
+      h('p', { class: 'muted' }, 'Chạm ô để sửa chữ, ảnh hoặc hiện lên màn. Muốn thay bằng mẫu, chọn bên dưới.'),
       templateTitle,
       h('p', { class: 'muted' }, 'Chạm một mẫu, rồi chọn cho vào Thiết kế 1 hay 2.'),
       templateList,
@@ -323,7 +367,7 @@ export default {
       previewNote.textContent = unsaved
         ? 'Trình duyệt này chưa lưu thiết kế đang hiện, nên không xem trước hay đổi nhanh được. Gửi lại một lần từ đây là được.'
         : 'Hình minh họa theo bản lưu trên máy này. Sửa mà chưa gửi thì màn vẫn hiện bản cũ.';
-      quickBtn.hidden = !editableDesign(s);
+      quickBtn.hidden = editableSlot(s) === null;
       quickBtn.disabled = s.redrawing;
 
       if (connected) {
