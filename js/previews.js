@@ -1,6 +1,8 @@
 // 400x300 sketches of the layouts the firmware draws by itself. They follow what each layout
 // contains; the panel renders the real thing (exact fonts, holiday countdown, zodiac hours).
 
+import { batteryLabel, clockText, panelLook } from './render.js';
+
 const K = '#1B1D22', R = '#C62828', W = '#fff';
 const WEEKDAYS = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
 const HEADS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -35,7 +37,8 @@ const duo = (x, y, red, rest, size) =>
 const box = (x, y, w, h, fill = K, rx = 0) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}"/>`;
 const frame = (x, y, w, h, stroke = K, sw = 2, rx = 0) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="none" stroke="${stroke}" stroke-width="${sw}"/>`;
 const rule = (x1, y1, x2, y2, stroke = K, sw = 2) => `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="${stroke}" stroke-width="${sw}"/>`;
-const battery = (x, y, fill = K) => frame(x, y, 24, 12, fill, 2) + box(x + 24, y + 3, 3, 6, fill) + box(x + 3, y + 3, 15, 6, fill);
+const battery = (x, y, fill = K) => frame(x, y, 24, 12, fill, 2) + box(x + 24, y + 3, 3, 6, fill) + box(x + 3, y + 3, 15, 6, fill) +
+  t(x - 4, y + 11, batteryLabel(), 12, { fill, anchor: 'end' });
 
 /** Month grid. (x, y) is the centre of the first column's heading, or of the first row without one. */
 function month(x, y, cw, rh, date, { heads = true, today = true, sub = false, size = Math.min(16, cw * .42) } = {}) {
@@ -77,7 +80,7 @@ const skyline = heights => heights.map((h, i) => box(i * 50 + 4, 250 - h, 42, h)
   Array.from({ length: Math.floor(h / 16) }, (_, j) => box(i * 50 + 12, 258 - h + j * 16, 6, 6, W) + box(i * 50 + 32, 258 - h + j * 16, 6, 6, W)).join('')).join('');
 
 const DRAW = {
-  month: c => t(10, 24, `Tháng ${c.month} - ${c.year}`, 18, { anchor: 'start' }) + t(352, 24, `ÂL ${c.lunarDate} ${c.yearName}`, 14, { anchor: 'end' }) + battery(362, 8) +
+  month: c => t(10, 24, `Tháng ${c.month} - ${c.year}`, 18, { anchor: 'start' }) + t(322, 24, `ÂL ${c.lunarDate} ${c.yearName}`, 14, { anchor: 'end' }) + battery(362, 8) +
     calendar(36, 298, 18, c.now),
 
   clockCalendar: c => frame(3, 3, 394, 294) + t(14, 30, c.full, 17, { fill: R, anchor: 'start' }) + t(236, 30, c.weekday, 16, { fill: R }) + battery(352, 16) + rule(3, 44, 397, 44) +
@@ -189,8 +192,8 @@ export const CONTENTS = {
   timetable: 'Bảng bạn nhập',
 };
 
-/** SVG markup for a preview kind (see LAYOUTS in protocol.js). `temp` is the panel's reading. */
-export function previewSvg(kind, { now = new Date(), temp = null } = {}) {
+/** SVG markup for a preview kind (see LAYOUTS in protocol.js). */
+export function previewSvg(kind, { now = new Date() } = {}) {
   const today = lunar(now);
   const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
   const lunarMonth = `${today.month}${today.leap ? ' nhuận' : ''}`;
@@ -201,8 +204,8 @@ export function previewSvg(kind, { now = new Date(), temp = null } = {}) {
     year: now.getFullYear(),
     full: `${now.getDate()}/${now.getMonth() + 1}/${now.getFullYear()}`,
     weekday: WEEKDAYS[now.getDay()],
-    time: now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-    temp: `${temp ?? '--'}°C`,
+    time: clockText(now),
+    temp: `${panelLook.temp ?? '--'}°C`,
     lunarDay: today.day,
     lunarMonth,
     lunarDate: `${today.day}/${lunarMonth}`,

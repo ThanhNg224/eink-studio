@@ -1,5 +1,5 @@
 // Designer widgets (docs/protocol.md §7): metadata, boxes, starting templates and an approximate preview.
-import { createCanvas, loadImage, snap, INK, RED, PAPER, FONT } from './render.js';
+import { createCanvas, loadImage, snap, batteryLabel, clockText, panelLook, INK, RED, PAPER, FONT } from './render.js';
 import { WIDTH, HEIGHT } from './protocol.js';
 import { drawIcon } from './icons.js';
 
@@ -13,7 +13,7 @@ const LINE = [range('size', 'Dài', 1, 100), range('param', 'Độ dày', 1, 4)]
 
 /** Text widgets whose width grows with the size step: type -> [name, width at 1x, sample]. */
 const LABELS = {
-  4: ['Nhiệt độ', 50, () => '28°C'],
+  4: ['Nhiệt độ', 50, () => `${panelLook.temp ?? 28}°C`],
   5: ['Thứ, ngày tháng', 195, d => `${weekday(d)}, ${date(d)}`],
   6: ['Âm lịch + can chi', 195, () => 'Âm Lịch 17/11 - Bính Ngọ'],
   15: ['Thứ', 100, d => weekday(d)],
@@ -316,7 +316,7 @@ export function draw(ctx, widget, env, now = new Date()) {
     ctx.textBaseline = 'middle';
     ctx.fillText(value, x + w * anchor(widget), y + h / 2, w);
   } else if (type === 1) {
-    sevenSegment(ctx, x + 4, y + 2, (w - 8) / 46, pad(now.getHours()) + pad(now.getMinutes()));
+    sevenSegment(ctx, x + 4, y + 2, (w - 8) / 46, clockText(now).replace(':', ''));
   } else if (type === 2) {
     const r = w / 2, cx = x + r, cy = y + r;
     ctx.lineWidth = Math.max(2, r / 18);
@@ -326,7 +326,7 @@ export function draw(ctx, widget, env, now = new Date()) {
     }
   } else if (type === 3) {
     ctx.strokeRect(x + 0.5, y + 1.5, 26, 11); ctx.fillRect(x + 28, y + 4, 2, 6); ctx.fillRect(x + 3, y + 4, 17, 6);
-    text(ctx, '3,0V', x + 34, y + 8, 13, { align: 'left' });
+    text(ctx, batteryLabel(), x + 34, y + 8, 13, { align: 'left' });
   } else if (type === 7 || type === 34) {
     const next = type === 34 ? 1 : 0;
     month(ctx, b, color, new Date(now.getFullYear(), now.getMonth() + next, 1), next ? 0 : now.getDate());

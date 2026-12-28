@@ -1,6 +1,6 @@
 import { h, toast, reveal } from '../ui.js';
 import { packIcon, MAX_WIDGETS, TEXT_FIELDS, TEXT_MAX_BYTES } from '../protocol.js';
-import { createCanvas, fileImage, loadImage, photoBackground, WIDTH, HEIGHT, wholePicture } from '../render.js';
+import { createCanvas, fileImage, loadImage, photoBackground, lookKey, WIDTH, HEIGHT, wholePicture } from '../render.js';
 import { designSlots, sendLayout } from '../send.js';
 import * as W from '../widgets.js';
 import { ICONS, ICON_SIZE, drawIcon } from '../icons.js';
@@ -550,21 +550,31 @@ export default {
           slots,
           stage,
           h('div', { class: 'row between' },
-            h('p', { class: 'muted', style: 'flex:1;min-width:160px' }, 'Hình xem trước gần đúng; màn tự vẽ. Âm lịch, nhiệt độ và pin chỉ là số ví dụ.'),
+            h('p', { class: 'muted', style: 'flex:1;min-width:160px' }, 'Hình xem trước gần đúng; màn tự vẽ. Âm lịch là số ví dụ; nhiệt độ và pin theo lần màn báo gần nhất.'),
             undoBtn),
           placed),
         props,
         h('div', { class: 'actionbar' }, send)),
       h('div', { class: 'columns' }, templatesCard, palette, textFields, extras));
 
-    const onChange = () => { slots.refresh(); refreshSend(); };
+    let drawnLook = lookKey();
+    const followLook = () => {
+      if (lookKey() === drawnLook) return;
+      drawnLook = lookKey();
+      paint();
+      templatesBody.querySelectorAll('canvas').forEach((old, i) => old.replaceWith(W.templatePreview(W.TEMPLATES[i])));
+    };
+    const onChange = () => { followLook(); slots.refresh(); refreshSend(); };
     device.addEventListener('change', onChange);
+    const onMinute = () => { followLook(); slots.refresh(); };
+    addEventListener('minute', onMinute);
     open(slot);
     return () => {
       alive = false;
       cancelAnimationFrame(paintFrame);
       clearTimeout(thumbs);
       device.removeEventListener('change', onChange);
+      removeEventListener('minute', onMinute);
       removeEventListener('blur', onWindowBlur);
       removeEventListener('keydown', onKeyUndo);
     };

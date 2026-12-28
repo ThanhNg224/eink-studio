@@ -5,6 +5,7 @@ import { store } from './store.js';
 import { BleTransport } from './ble.js';
 import { MockTransport } from './mock.js';
 import { Device } from './device.js';
+import { followPanel } from './render.js';
 import home from './screens/home.js';
 import content from './screens/content.js';
 import settings from './screens/settings.js';
@@ -107,7 +108,17 @@ chip.addEventListener('click', async () => {
       : { title: 'Ngắt kết nối?', body: 'Màn giữ nguyên nội dung đang hiện.', ok: 'Ngắt' };
   if (await confirmDialog(prompt)) device.disconnect();
 });
+// Registered before any screen mounts, so their redraws already see the new settings.
+device.addEventListener('change', () => followPanel(device.state));
 device.addEventListener('change', renderChip);
+// Previews show a clock: tell the screen on show when the minute turns.
+let minute = Math.floor(Date.now() / 60000);
+setInterval(() => {
+  const now = Math.floor(Date.now() / 60000);
+  if (now === minute || document.hidden) return;
+  minute = now;
+  dispatchEvent(new Event('minute'));
+}, 2000);
 device.addEventListener('reconnected', () => toast('Đã kết nối lại với màn.'));
 device.addEventListener('lost', () => toast('Mất kết nối với màn.', { error: true }));
 document.addEventListener('visibilitychange', () => {

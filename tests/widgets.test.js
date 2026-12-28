@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as W from '../js/widgets.js';
 import { encodeLayout } from '../js/protocol.js';
+import { batteryLabel, clockText, followPanel, panelLook } from '../js/render.js';
 
 const env = { texts: ['Xin chào'], icon: null };
 
@@ -66,4 +67,18 @@ test('new lines resize template text and leave moved text alone', () => {
 
   const moved = design.widgets.map(w => (w.type === 8 ? { ...w, x: w.x - 10 } : w));
   assert.deepEqual(W.retext({ ...design, widgets: moved }, [long]).widgets, moved);
+});
+
+test('previews follow the settings and readings of a connected panel', () => {
+  const before = { ...panelLook };
+  const evening = new Date(2026, 0, 1, 21, 5);
+  followPanel({ status: 'connected', battStyle: 1, timeFmt: 1, battery: 3.1, temp: 24 });
+  assert.equal(batteryLabel(), '100%');
+  assert.equal(clockText(evening), '09:05');
+  followPanel({ status: 'disconnected', battStyle: 0, timeFmt: 0, battery: null, temp: null });
+  assert.equal(batteryLabel(), '100%');
+  followPanel({ status: 'connected', battStyle: 2, timeFmt: 0, battery: 3.1, temp: 24 });
+  assert.equal(batteryLabel(), '3.1V');
+  assert.equal(clockText(evening), '21:05');
+  Object.assign(panelLook, before);
 });

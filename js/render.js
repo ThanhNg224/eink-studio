@@ -1,9 +1,35 @@
 // Drawing for the 400x300 black/white/red panel.
-import { WIDTH, HEIGHT } from './protocol.js';
+import { WIDTH, HEIGHT, batteryPercent } from './protocol.js';
 
 export { WIDTH, HEIGHT };
 export const INK = '#000000', RED = '#ff0000', PAPER = '#ffffff';
 export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+/** The panel's display settings and readings that previews follow. Kept after a disconnect. */
+export const panelLook = { battStyle: 0, timeFmt: 0, battery: null, temp: null };
+
+/** Take over what a connected panel has reported. */
+export function followPanel({ status, battStyle, timeFmt, battery, temp }) {
+  if (status !== 'connected') return;
+  Object.assign(panelLook, { battStyle, timeFmt });
+  if (battery) panelLook.battery = battery;
+  if (temp != null) panelLook.temp = temp;
+}
+
+/** The text beside the battery icon; sample values until a panel has reported one. */
+export function batteryLabel() {
+  const volts = panelLook.battery ?? 3;
+  return panelLook.battStyle === 1 ? `${batteryPercent(volts * 1000)}%` : panelLook.battStyle === 2 ? `${volts.toFixed(1)}V` : '';
+}
+
+/** HH:MM in the panel's 12 or 24 hour format. */
+export function clockText(date) {
+  const hours = panelLook.timeFmt === 1 ? date.getHours() % 12 || 12 : date.getHours();
+  return `${String(hours).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Changes whenever a preview would be drawn differently: settings, readings or the clock. */
+export const lookKey = () => [...Object.values(panelLook), Math.floor(Date.now() / 60000)].join();
 
 const BLACK_RGB = [0, 0, 0], WHITE_RGB = [255, 255, 255], RED_RGB = [255, 0, 0];
 

@@ -144,7 +144,7 @@ export default {
             }
           }) }, 'Quên thiết bị') : null)) : null;
       const autoConnectHelp = h('details', { class: 'card' },
-        h('summary', {}, 'Tự động kết nối trên Chrome'),
+        h('summary', { 'data-focus': 'auto-help' }, 'Tự động kết nối trên Chrome'),
         h('div', { class: 'stack' },
           h('p', { class: 'muted' }, 'Mặc định Chrome không nhớ quyền Bluetooth sau khi tải lại trang. Để tự động kết nối khi mở web trên Mac và Android, mở đường dẫn sau, chọn Enabled rồi khởi động lại Chrome:'),
           h('div', { class: 'row between' },
@@ -157,6 +157,8 @@ export default {
                 toast('Không chép được tự động, hãy chọn và chép thủ công.', { error: true });
               }
             } }, 'Sao chép đường dẫn'))));
+      // Rebuilding must not fold away a section the user has open.
+      const open = [...body.querySelectorAll('details')].map(d => d.open);
       body.replaceChildren(...[
         connected && s.activated === false ? activationCard() : null,
         connectCard,
@@ -180,9 +182,10 @@ export default {
             h('button', { class: 'btn', 'data-focus': 'import', onclick: () => importInput.click() }, 'Nhập file'),
             importInput)),
         autoConnectHelp,
-        h('details', { class: 'card' }, h('summary', {}, 'Nhật ký kết nối'),
+        h('details', { class: 'card' }, h('summary', { 'data-focus': 'log' }, 'Nhật ký kết nối'),
           h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;font-size:.75rem;margin:0' }, device.log.slice(-80).join('\n') || 'Chưa có gì.')),
       ].filter(Boolean));
+      body.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
       if (activeFocus) {
         const next = body.querySelector(`[data-focus="${activeFocus}"]`);
         if (next && !next.disabled) next.focus({ preventScroll: true });

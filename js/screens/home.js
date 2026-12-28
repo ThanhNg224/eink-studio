@@ -1,7 +1,7 @@
 import { h, icon, toast, confirmDialog, reveal } from '../ui.js';
 import { LAYOUTS, TEXT_MAX_BYTES, batteryPercent } from '../protocol.js';
 import { previewSvg, CONTENTS } from '../previews.js';
-import { createCanvas, fileImage, loadImage, photoBackground, wholePicture } from '../render.js';
+import { createCanvas, fileImage, loadImage, lookKey, photoBackground, wholePicture } from '../render.js';
 import { designSlots, hasDesign, sendLayout } from '../send.js';
 import * as W from '../widgets.js';
 
@@ -248,7 +248,7 @@ export default {
         return canvas;
       }
       const layout = LAYOUTS.find(l => l.mode === s.mode);
-      return h('div', { class: 'screen', style: 'overflow:hidden', html: previewSvg(layout?.kind || 'month', { temp: s.temp }) });
+      return h('div', { class: 'screen', style: 'overflow:hidden', html: previewSvg(layout?.kind || 'month') });
     }
 
     // ---- Static lead elements updated in place ----
@@ -312,7 +312,7 @@ export default {
     const builtinItems = LAYOUTS.filter(l => l.mode !== 22 && l.mode !== 23).map(l => ({
       layout: l,
       btn: h('button', { type: 'button', class: 'layout', onclick: pick(l.mode) },
-        h('span', { html: previewSvg(l.kind, { temp: device.state.temp }) }),
+        h('span', { html: previewSvg(l.kind) }),
         h('strong', {}, l.name),
         h('span', { class: 'muted' }, CONTENTS[l.kind]),
         h('span', { class: 'muted' }, l.everyMinute ? 'Cập nhật mỗi phút' : 'Cập nhật lúc 0h')),
@@ -343,7 +343,17 @@ export default {
       for (const btn of templateButtons) btn.disabled = busyRedraw;
     }
 
+    let drawnLook = lookKey();
+    /** The small pictures are built once; redraw them when the panel's look or the minute changes. */
+    function redrawThumbnails() {
+      if (lookKey() === drawnLook) return;
+      drawnLook = lookKey();
+      templateButtons.forEach((button, i) => button.firstChild.replaceWith(W.templatePreview(W.TEMPLATES[i])));
+      for (const { layout, btn } of builtinItems) btn.firstChild.innerHTML = previewSvg(layout.kind);
+    }
+
     function render() {
+      redrawThumbnails();
       const s = device.state;
       const connected = s.status === 'connected';
       const layout = LAYOUTS.find(l => l.mode === s.mode);
@@ -353,7 +363,7 @@ export default {
       actBanner.hidden = !(connected && s.activated === false);
 
       const previewKey = connected
-        ? `${s.status}:${s.mac}:${s.mode}:${s.curSlot}:${s.temp}`
+        ? `${s.status}:${s.mac}:${s.mode}:${s.curSlot}:${lookKey()}`
         : 'disconnected';
       if (previewKey !== lastPreviewKey) {
         lastPreviewKey = previewKey;
@@ -393,7 +403,11 @@ export default {
     }
 
     device.addEventListener('change', render);
+    addEventListener('minute', render);
     render();
-    return () => device.removeEventListener('change', render);
+    return () => {
+      device.removeEventListener('change', render);
+      removeEventListener('minute', render);
+    };
   },
 };
