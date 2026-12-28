@@ -143,6 +143,24 @@ export function fitTexts(widgets, texts, room) {
   });
 }
 
+const sixTexts = texts => Array.from({ length: 6 }, (_, i) => texts?.[i] || '');
+
+/** The template that placed this text widget, or undefined once it was moved or restyled. */
+export function templateOf(design, widget) {
+  const texts = sixTexts(design.texts);
+  return TEMPLATES.find(t => t.texts.length && fitTexts(t.widgets, texts, t.room)
+    .some(w => w.type === widget.type && ['size', 'flags', 'param', 'x', 'y'].every(k => w[k] === widget[k])));
+}
+
+/** A copy of the design with new lines; text a template placed is resized to fit them. */
+export function retext(design, texts) {
+  const widgets = design.widgets.map(widget => {
+    const t = textIndex(widget.type) >= 0 && templateOf(design, widget);
+    return t ? fitTexts(t.widgets, sixTexts(texts), t.room).find(w => w.type === widget.type) : widget;
+  });
+  return { ...design, texts, widgets };
+}
+
 // No month grids and no lunar calendar: the day and the month are enough.
 // `room` is the width in px each line of text may take.
 export const TEMPLATES = [

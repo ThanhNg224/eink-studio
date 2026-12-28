@@ -130,6 +130,13 @@ test('only picture slots 1-5 accept pictures; designs clear or send their own ba
   assert.ok(!mock.writes.some(p => hex(p) === '05'));
 });
 
+test('keeping the background neither deletes nor re-uploads it', async () => {
+  const { mock, device } = await connected();
+  mock.writes.length = 0;
+  await device.sendDesign(0, { widgets: [{ type: 1, x: 0, y: 0 }] }, null, { keepBackground: true });
+  assert.ok(mock.writes.every(p => p[0] !== 0x27));
+});
+
 test('a timetable error stops the stream', async () => {
   const { mock, device } = await connected();
   const write = mock.write.bind(mock);

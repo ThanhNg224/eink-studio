@@ -1,6 +1,6 @@
 import { h, toast, reveal } from '../ui.js';
 import { packIcon, MAX_WIDGETS, TEXT_FIELDS, TEXT_MAX_BYTES } from '../protocol.js';
-import { createCanvas, dither, fileImage, loadImage, photoBackground, pixels, WIDTH, HEIGHT } from '../render.js';
+import { createCanvas, fileImage, loadImage, photoBackground, WIDTH, HEIGHT, wholePicture } from '../render.js';
 import { designSlots, sendLayout } from '../send.js';
 import * as W from '../widgets.js';
 import { ICONS, ICON_SIZE, drawIcon } from '../icons.js';
@@ -329,13 +329,6 @@ export default {
     }
 
     // A photo slot is filled edge to edge; a plain background keeps the whole picture.
-    const wholePicture = image => {
-      const { canvas: fitted, ctx: c } = createCanvas();
-      const k = Math.min(WIDTH / image.width, HEIGHT / image.height);
-      c.drawImage(image, (WIDTH - image.width * k) / 2, (HEIGHT - image.height * k) / 2, image.width * k, image.height * k);
-      c.putImageData(dither(c.getImageData(0, 0, WIDTH, HEIGHT)), 0, 0);
-      return fitted;
-    };
     const setBackground = async image => {
       pushUndo();
       design.bg = (design.photo ? photoBackground(image, design.photo) : wholePicture(image)).toDataURL();

@@ -52,3 +52,18 @@ test('every template fits the panel and encodes', () => {
     encodeLayout(t);
   }
 });
+
+test('new lines resize template text and leave moved text alone', () => {
+  const t = W.TEMPLATES.find(t => t.name === 'Bảng thông tin');
+  const long = 'Cố lên, sắp cuối tuần rồi!';
+  const { design } = { design: { widgets: structuredClone(t.widgets), texts: ['Chào'] } };
+  const shrunk = W.retext({ ...design, widgets: W.fitTexts(t.widgets, design.texts, t.room) }, [long]);
+  assert.deepEqual(shrunk.widgets, W.fitTexts(t.widgets, [long], t.room));
+  assert.deepEqual(W.retext(shrunk, ['Chào']).widgets, W.fitTexts(t.widgets, ['Chào'], t.room));
+
+  const reminder = W.TEMPLATES.find(t => t.name === 'Lời nhắc');
+  assert.doesNotThrow(() => W.retext({ widgets: reminder.widgets, texts: reminder.texts }, ['Một dòng']));
+
+  const moved = design.widgets.map(w => (w.type === 8 ? { ...w, x: w.x - 10 } : w));
+  assert.deepEqual(W.retext({ ...design, widgets: moved }, [long]).widgets, moved);
+});

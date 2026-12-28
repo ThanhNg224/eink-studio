@@ -518,7 +518,7 @@ export class Device extends EventTarget {
    * background: planes, or null to remove the stored one. Everything is checked before the
    * first write that changes the panel.
    */
-  sendDesign(design, layout, icon, { background = null, onProgress = () => {} } = {}) {
+  sendDesign(design, layout, icon, { background = null, keepBackground = false, onProgress = () => {} } = {}) {
     return this.#locked(async () => {
       if (design !== 0 && design !== 1) throw new Error('Thiết kế không hợp lệ.');
       const buffer = P.encodeLayout(layout);
@@ -529,7 +529,7 @@ export class Device extends EventTarget {
       const slot = P.PICTURE_SLOTS + design;
 
       if (background) await this.#picture(slot, background, onProgress);
-      else {
+      else if (!keepBackground) {
         await this.#write(P.slotDelete(slot));
         this.#changed({ slotMask: this.state.slotMask & ~(1 << slot) });
       }

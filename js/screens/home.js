@@ -1,7 +1,7 @@
 import { h, icon, toast, confirmDialog, reveal } from '../ui.js';
 import { LAYOUTS, TEXT_MAX_BYTES, batteryPercent } from '../protocol.js';
 import { previewSvg, CONTENTS } from '../previews.js';
-import { createCanvas, fileImage, photoBackground } from '../render.js';
+import { createCanvas, fileImage, loadImage, photoBackground, wholePicture } from '../render.js';
 import { designSlots, hasDesign, sendLayout } from '../send.js';
 import * as W from '../widgets.js';
 
@@ -108,6 +108,82 @@ export default {
       store.set(`design.${slot}`, design);
       store.set('design.last', slot);
       wanted = null;
+      lastPreviewKey = '';
+      render();
+    });
+
+    /** The custom design on screen, if this browser has it and it has a line or a picture to change. */
+    function editableDesign(s) {
+      if (s.status !== 'connected' || (s.mode !== 22 && s.mode !== 23)) return null;
+      const slot = s.mode - 22;
+      const design = store.get(`design.${slot}`);
+      const has = design && (design.photo || design.bg || design.widgets?.some(w => W.textIndex(w.type) >= 0));
+      return has && hasDesign(design) ? { slot, design } : null;
+    }
+
+    /** Change the lines and the picture of the design on screen without touching its layout. */
+    const quickEdit = () => run(async () => {
+      const current = editableDesign(device.state);
+      if (!current) return;
+      const { slot, design } = current;
+      const texts = Array.from(design.texts || [], t => t || '');
+      let draft = { ...design, texts };
+      let newPhoto = false;
+      let decoding = Promise.resolve(); // Send waits for a picture still being read
+      const load = url => (url ? loadImage(url).catch(() => null) : null);
+      const [bg, image] = await Promise.all([load(design.bg), load(design.icon?.url)]);
+      const env = { texts, bg: bg ?? (design.photo ? W.photoPlaceholder(design.photo) : null), icon: image ? { w: design.icon.w, h: design.icon.h, image } : null };
+      const { canvas, ctx } = createCanvas();
+      canvas.className = 'screen';
+      const paint = () => { env.texts = draft.texts; W.paintDesign(ctx, draft, env); };
+
+      const used = [...new Set(design.widgets.map(w => W.textIndex(w.type)).filter(i => i >= 0))].sort();
+      const fields = used.map(i => {
+        const widget = design.widgets.find(w => W.textIndex(w.type) === i);
+        const template = W.templateOf(design, widget);
+        const max = template ? Math.floor(template.room / 8) : TEXT_MAX_BYTES;
+        const initial = texts[i] || '';
+        const input = h('input', { type: 'text', class: 'input', value: initial, maxlength: max, required: !!initial });
+        const update = () => {
+          const next = [...draft.texts];
+          next[i] = input.value.trim().normalize('NFC');
+          draft = { ...W.retext(design, next), bg: draft.bg };
+          const long = new TextEncoder().encode(next[i]).length > TEXT_MAX_BYTES
+            || draft.widgets.some(w => W.textIndex(w.type) === i && !W.fits(w, { texts: next, icon: design.icon }));
+          input.setCustomValidity(long ? 'Câu quá dài cho màn, hãy rút gọn.' : initial && !next[i] ? 'Hãy nhập chữ.' : '');
+          paint();
+        };
+        input.addEventListener('input', update);
+        const chips = used.length === 1 && h('div', { class: 'ds-chips' }, W.QUOTES.filter(q => q.length <= max).map(quote =>
+          h('button', { type: 'button', class: 'ds-chip', onclick: () => { input.value = quote; update(); } }, quote)));
+        const label = used.length === 1 ? 'Chữ trên màn' : `Chữ ${i + 1}`;
+        return [h('label', { class: 'field' }, `${label} (tối đa ${max} ký tự)`, input), chips];
+      });
+
+      let photoRow = null;
+      if (design.photo || design.bg) {
+        const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+        file.addEventListener('change', () => {
+          const chosen = file.files[0];
+          if (!chosen) return;
+          decoding = decoding.then(run(async () => {
+            const picture = await fileImage(chosen);
+            env.bg = design.photo ? photoBackground(picture, design.photo) : wholePicture(picture);
+            draft = { ...draft, bg: env.bg.toDataURL() };
+            newPhoto = true;
+            paint();
+          }));
+        });
+        photoRow = h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Đổi ảnh'), file);
+      }
+
+      paint();
+      const content = [canvas, photoRow, ...fields.flat()].filter(Boolean);
+      if (!(await confirmDialog({ title: `Đổi nhanh Thiết kế ${slot + 1}`, body: 'Bố cục giữ nguyên.', content, ok: 'Gửi' }))) return;
+      await decoding;
+      if (!(await sendLayout({ device }, slot, draft, undefined, { keepBackground: !newPhoto }))) return;
+      store.set(`design.${slot}`, draft);
+      lastPreviewKey = '';
       render();
     });
 
@@ -149,13 +225,15 @@ export default {
       toast('Đã đồng bộ giờ. Màn đang vẽ lại, chờ khoảng 30 giây.');
     }));
 
+    const quickBtn = h('button', { type: 'button', class: 'btn tonal block', hidden: true, onclick: quickEdit() }, 'Đổi chữ, ảnh');
+
     lead.append(
       actBanner,
       h('div', { class: 'card' },
         previewHolder,
         h('div', { class: 'row between' }, statusTitle, factsEl),
         previewNote),
-      h('div', { class: 'actionbar' }, primaryBtn));
+      h('div', { class: 'actionbar' }, quickBtn, primaryBtn));
 
     // ---- Static rest elements (built once, updated in place to keep focus & avoid SVG rebuilds) ----
     const mine = designSlots({ device, store, value: -1, onPick: i => {
@@ -241,6 +319,12 @@ export default {
       statusTitle.textContent = !connected ? 'Chưa kết nối' : s.mode === 0 ? 'Đang hiện ảnh' : layout?.name || 'Đang đọc…';
       factsEl.textContent = facts;
       previewNote.hidden = !(connected && s.mode !== 0);
+      const unsaved = connected && (s.mode === 22 || s.mode === 23) && !hasDesign(store.get(`design.${s.mode - 22}`));
+      previewNote.textContent = unsaved
+        ? 'Trình duyệt này chưa lưu thiết kế đang hiện, nên không xem trước hay đổi nhanh được. Gửi lại một lần từ đây là được.'
+        : 'Hình minh họa theo bản lưu trên máy này. Sửa mà chưa gửi thì màn vẫn hiện bản cũ.';
+      quickBtn.hidden = !editableDesign(s);
+      quickBtn.disabled = s.redrawing;
 
       if (connected) {
         primaryBtn.disabled = s.redrawing;

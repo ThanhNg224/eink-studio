@@ -111,6 +111,15 @@ export function photoBackground(image, { x, y, w, h, pixel }) {
   return canvas;
 }
 
+/** The whole picture, centred on a white screen and dithered. */
+export function wholePicture(image) {
+  const { canvas, ctx } = createCanvas();
+  const k = Math.min(WIDTH / image.width, HEIGHT / image.height);
+  ctx.drawImage(image, (WIDTH - image.width * k) / 2, (HEIGHT - image.height * k) / 2, image.width * k, image.height * k);
+  ctx.putImageData(dither(ctx.getImageData(0, 0, WIDTH, HEIGHT)), 0, 0);
+  return canvas;
+}
+
 export async function fileImage(file) {
   const url = URL.createObjectURL(file);
   try { return await loadImage(url); } finally { URL.revokeObjectURL(url); }

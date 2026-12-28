@@ -93,8 +93,9 @@ const problem = (message, where) => Object.assign(new Error(message), { where })
 /**
  * Send a custom design to design slot 0 or 1 and show it. Returns true when sent.
  * `onProblem` gets where the design needs fixing: {part}, {widget} or {text}.
+ * `keepBackground` leaves an unchanged picture on the panel instead of uploading it again.
  */
-export async function sendLayout({ device }, slot, design, onProblem) {
+export async function sendLayout({ device }, slot, design, onProblem, { keepBackground = false } = {}) {
   // Copy before the first await so later edits or a tab switch cannot mix into this send.
   const snapshot = structuredClone(design);
   snapshot.texts ||= [];
@@ -114,10 +115,12 @@ export async function sendLayout({ device }, slot, design, onProblem) {
     if (tooBig) throw problem(`«${W.widgetName(tooBig.type)}» lớn hơn màn. Hãy giảm cỡ hoặc rút ngắn chữ.`, { widget: snapshot.widgets.indexOf(tooBig) });
     snapshot.widgets.forEach(w => { const { x, y } = W.box(w, sizes); W.place(w, x, y, sizes); }); // keep every box on the panel
     const icon = usesIcon ? packIcon(pixels(await loadImage(snapshot.icon.url)).data, snapshot.icon.w, snapshot.icon.h) : null;
-    const background = snapshot.bg ? packPlanes(pixels(await loadImage(snapshot.bg)).data) : null;
+    // Only skip the upload when the panel says it still has a picture for this design.
+    const keep = keepBackground && !!snapshot.bg && !!(device.state.slotMask & (1 << (PICTURE_SLOTS + slot)));
+    const background = snapshot.bg && !keep ? packPlanes(pixels(await loadImage(snapshot.bg)).data) : null;
     dialog = busy('Đang gửi thiết kế');
     dialog.step('Đang gửi thiết kế', 'Giữ điện thoại gần màn.');
-    await device.sendDesign(slot, layout, icon, { background, onProgress: (done, total) => dialog.progress(done, total) });
+    await device.sendDesign(slot, layout, icon, { background, keepBackground: keep, onProgress: (done, total) => dialog.progress(done, total) });
     toast('Đã gửi. Màn vẽ lại sau khoảng 30 giây.');
     return true;
   } catch (e) {
